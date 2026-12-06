@@ -1,9 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   Users,
+  UserPlus,
   TrendingUp,
+  ArrowDownLeft,
   Clock,
   Wallet,
   CheckCircle2,
@@ -13,11 +15,13 @@ import {
   Award,
   ShieldCheck,
 } from "lucide-react";
+import PaginationBar from "./PaginationBar";
 import {
   useGetAdminOverviewQuery,
   useUpdateAdminOrderStatusMutation,
   useUpdateAdminWithdrawalStatusMutation,
 } from "@/redux/api/adminApi";
+import { getFullWithdrawalAccountNumber } from "@/redux/api/withdrawalApi";
 import { extractErrorMessage } from "@/services/api";
 
 interface OverviewSectionProps {
@@ -41,10 +45,58 @@ export default function OverviewSection({
   const recentOrders = overview?.recentBuyOrders ?? [];
   const recentWithdrawals = overview?.recentWithdrawals ?? [];
 
+  const overviewPageSize = 5;
+  const [recentOrderPage, setRecentOrderPage] = useState(1);
+  const [recentWithdrawPage, setRecentWithdrawPage] = useState(1);
+
+  const totalRecentOrderPages = Math.max(
+    1,
+    Math.ceil(recentOrders.length / overviewPageSize)
+  );
+  const safeOrderPage = Math.min(recentOrderPage, totalRecentOrderPages);
+  const pagedRecentOrders = recentOrders.slice(
+    (safeOrderPage - 1) * overviewPageSize,
+    safeOrderPage * overviewPageSize
+  );
+
+  const totalRecentWithdrawPages = Math.max(
+    1,
+    Math.ceil(recentWithdrawals.length / overviewPageSize)
+  );
+  const safeWithdrawPage = Math.min(
+    recentWithdrawPage,
+    totalRecentWithdrawPages
+  );
+  const pagedRecentWithdrawals = recentWithdrawals.slice(
+    (safeWithdrawPage - 1) * overviewPageSize,
+    safeWithdrawPage * overviewPageSize
+  );
+
   const maxChartVal = Math.max(
     1000,
     ...chartTrend.map((d) => Math.max(d.depositsInr, d.payoutsInr))
   );
+
+  // Seamless fallback for Today Deposit & Today Withdraw if backend hasn't restarted yet
+  const todayChartPoint = chartTrend[chartTrend.length - 1];
+  const startOfLocalToday = new Date();
+  startOfLocalToday.setHours(0, 0, 0, 0);
+
+  const todayDepositInr =
+    kpis?.todayDepositVolumeInr ?? todayChartPoint?.depositsInr ?? 0;
+  const todayDepositCount =
+    kpis?.todayDepositOrdersCount ?? todayChartPoint?.ordersCount ?? 0;
+
+  const fallbackTodayCompletedWithdrawals = recentWithdrawals.filter(
+    (w) =>
+      w.status === "Completed" &&
+      new Date(w.createdAt).getTime() >= startOfLocalToday.getTime()
+  );
+  const todayWithdrawInr =
+    kpis?.todayWithdrawalsAmountInr ??
+    fallbackTodayCompletedWithdrawals.reduce((sum, w) => sum + w.netAmount, 0);
+  const todayWithdrawCount =
+    kpis?.todayWithdrawalsCount ?? fallbackTodayCompletedWithdrawals.length;
 
   const handleQuickOrder = async (
     id: string,
@@ -60,14 +112,16 @@ export default function OverviewSection({
 
   const handleQuickWithdraw = async (
     id: string,
-    status: "Completed" | "Rejected"
+    status: "Processing" | "Completed" | "Rejected"
   ) => {
     try {
       const resp = await updateWithdrawal({
         id,
         status,
         remarks:
-          status === "Completed"
+          status === "Processing"
+            ? "Processing via Bank/UPI"
+            : status === "Completed"
             ? "Approved from Overview"
             : "Rejected & refunded",
       }).unwrap();
@@ -87,29 +141,58 @@ export default function OverviewSection({
 
   return (
     <div className="space-y-6">
-      {/* Primary KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-3xl bg-white border border-slate-200/70 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)]">
+      {/* Top 6 KPI Cards: Total/Today User, Total/Today Deposit, Total/Today Withdraw */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        {/* 1. Total User */}
+        <div
+          onClick={() => onNavigateTab("users")}
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-orange-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Total Users
+              Total User
             </span>
             <div className="w-10 h-10 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center">
               <Users className="w-5 h-5" />
             </div>
           </div>
           <div className="text-3xl font-black text-slate-900 mt-3">
-            {kpis?.totalUsers ?? 0}
+            {(kpis?.totalUsers ?? 0).toLocaleString("en-IN")}
           </div>
-          <p className="text-xs font-semibold text-emerald-600 mt-1.5">
-            +{kpis?.todaySignups ?? 0} joined today • {kpis?.vipUsers ?? 0} VIP
+          <p className="text-xs font-semibold text-slate-500 mt-1.5">
+            {kpis?.vipUsers ?? 0} VIP accounts • {kpis?.blockedUsers ?? 0} blocked
           </p>
         </div>
 
-        <div className="rounded-3xl bg-white border border-slate-200/70 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)]">
+        {/* 2. Today User */}
+        <div
+          onClick={() => onNavigateTab("users")}
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-orange-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Settled Deposits
+              Today User
+            </span>
+            <div className="w-10 h-10 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center">
+              <UserPlus className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-3xl font-black text-sky-600 mt-3">
+            +{(kpis?.todaySignups ?? 0).toLocaleString("en-IN")}
+          </div>
+          <p className="text-xs font-semibold text-slate-500 mt-1.5">
+            New user registrations today
+          </p>
+        </div>
+
+        {/* 3. Total Deposit */}
+        <div
+          onClick={() => onNavigateTab("orders")}
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-emerald-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Total Deposit
             </span>
             <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <TrendingUp className="w-5 h-5" />
@@ -119,61 +202,77 @@ export default function OverviewSection({
             ₹{(kpis?.totalDepositVolumeInr ?? 0).toLocaleString("en-IN")}
           </div>
           <p className="text-xs font-semibold text-slate-500 mt-1.5">
-            {kpis?.completedOrdersCount ?? 0} orders •{" "}
-            {kpis?.totalUsdtUnitsVolume ?? 0} USDT recharged
+            {kpis?.completedOrdersCount ?? 0} settled orders •{" "}
+            {kpis?.totalUsdtUnitsVolume ?? 0} USDT
           </p>
         </div>
 
+        {/* 4. Today Deposit */}
         <div
           onClick={() => onNavigateTab("orders")}
-          className="rounded-3xl bg-white border border-slate-200/70 hover:border-orange-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all group"
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-emerald-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Confirming Orders
+              Today Deposit
             </span>
-            <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
-              <Clock className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center">
+              <ArrowDownLeft className="w-5 h-5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2 mt-3">
-            <span className="text-3xl font-black text-orange-600">
-              {kpis?.pendingBuyOrdersCount ?? 0}
-            </span>
-            <span className="text-xs font-bold text-slate-400">
-              awaiting review
-            </span>
+          <div className="text-3xl font-black text-emerald-600 mt-3">
+            ₹{todayDepositInr.toLocaleString("en-IN")}
           </div>
-          <p className="text-xs font-bold text-orange-600 mt-1.5 inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-            <span>Review Buy Queue</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
+          <p className="text-xs font-semibold text-slate-500 mt-1.5">
+            {todayDepositCount} deposits completed today
           </p>
         </div>
 
+        {/* 5. Total Withdrawal */}
         <div
           onClick={() => onNavigateTab("withdrawals")}
-          className="rounded-3xl bg-white border border-slate-200/70 hover:border-orange-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all group"
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-purple-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Pending Payouts
+              Total Withdrawal
             </span>
-            <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
-              <Wallet className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center">
+              <ShieldCheck className="w-5 h-5" />
             </div>
           </div>
           <div className="text-3xl font-black text-slate-900 mt-3">
-            ₹{(kpis?.pendingWithdrawalsAmountInr ?? 0).toLocaleString("en-IN")}
+            ₹{(kpis?.totalCompletedPayoutsInr ?? 0).toLocaleString("en-IN")}
           </div>
-          <p className="text-xs font-bold text-orange-600 mt-1.5 inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-            <span>{kpis?.pendingWithdrawalsCount ?? 0} pending requests</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
+          <p className="text-xs font-semibold text-slate-500 mt-1.5">
+            {kpis?.completedWithdrawalsCount ?? 0} completed payouts
+          </p>
+        </div>
+
+        {/* 6. Today Withdraw */}
+        <div
+          onClick={() => onNavigateTab("withdrawals")}
+          className="rounded-3xl bg-white border border-slate-200/70 hover:border-orange-300 p-5 shadow-[0_6px_24px_rgba(15,23,42,0.03)] cursor-pointer transition-all"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              Today Withdraw
+            </span>
+            <div className="w-10 h-10 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center">
+              <ArrowUpRight className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-3xl font-black text-orange-600 mt-3">
+            ₹{todayWithdrawInr.toLocaleString("en-IN")}
+          </div>
+          <p className="text-xs font-semibold text-slate-500 mt-1.5">
+            {todayWithdrawCount} payouts completed today
           </p>
         </div>
       </div>
 
-      {/* Secondary Metrics Strip */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Live Queue & Balances Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-2xl bg-gradient-to-br from-[#ff7a18] via-[#f97316] to-[#ea580c] p-4 text-white flex items-center justify-between shadow-md">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-orange-100">
@@ -186,6 +285,36 @@ export default function OverviewSection({
           <Coins className="w-8 h-8 text-white/80" />
         </div>
 
+        <div
+          onClick={() => onNavigateTab("orders")}
+          className="rounded-2xl bg-white border border-slate-200/70 hover:border-orange-300 p-4 flex items-center justify-between cursor-pointer transition-all"
+        >
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Confirming Orders
+            </span>
+            <p className="text-2xl font-black text-orange-600 mt-0.5">
+              {kpis?.pendingBuyOrdersCount ?? 0}
+            </p>
+          </div>
+          <Clock className="w-8 h-8 text-amber-500" />
+        </div>
+
+        <div
+          onClick={() => onNavigateTab("withdrawals")}
+          className="rounded-2xl bg-white border border-slate-200/70 hover:border-orange-300 p-4 flex items-center justify-between cursor-pointer transition-all"
+        >
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Pending Payouts ({kpis?.pendingWithdrawalsCount ?? 0})
+            </span>
+            <p className="text-2xl font-black text-slate-900 mt-0.5">
+              ₹{(kpis?.pendingWithdrawalsAmountInr ?? 0).toLocaleString("en-IN")}
+            </p>
+          </div>
+          <Wallet className="w-8 h-8 text-rose-500" />
+        </div>
+
         <div className="rounded-2xl bg-white border border-slate-200/70 p-4 flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -196,18 +325,6 @@ export default function OverviewSection({
             </p>
           </div>
           <Award className="w-8 h-8 text-orange-500" />
-        </div>
-
-        <div className="rounded-2xl bg-white border border-slate-200/70 p-4 flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Completed Bank Payouts
-            </span>
-            <p className="text-2xl font-black text-emerald-600 mt-0.5">
-              ₹{(kpis?.totalCompletedPayoutsInr ?? 0).toLocaleString("en-IN")}
-            </p>
-          </div>
-          <ShieldCheck className="w-8 h-8 text-emerald-500" />
         </div>
       </div>
 
@@ -301,61 +418,72 @@ export default function OverviewSection({
               No buy orders placed yet.
             </p>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {recentOrders.slice(0, 6).map((order) => (
-                <div
-                  key={order._id}
-                  className="py-3 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-slate-800 truncate">
-                        {order.orderNumber}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-extrabold">
-                        {order.type}
-                      </span>
+            <div className="space-y-2">
+              <div className="divide-y divide-slate-100">
+                {pagedRecentOrders.map((order) => (
+                  <div
+                    key={order._id}
+                    className="py-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-slate-800 truncate">
+                          {order.orderNumber}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-extrabold">
+                          {order.type}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-500 mt-0.5 truncate">
+                        {order.user?.username || "User"} • Return ₹
+                        {order.totalReturn.toLocaleString("en-IN")}
+                      </p>
                     </div>
-                    <p className="text-[11.5px] text-slate-500 mt-0.5 truncate">
-                      {order.user?.username || "User"} • Return ₹
-                      {order.totalReturn.toLocaleString("en-IN")}
-                    </p>
-                  </div>
 
-                  {order.status === "Confirming" ? (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={isUpdatingOrder}
-                        onClick={() => handleQuickOrder(order._id, "Completed")}
-                        className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1"
+                    {order.status === "Confirming" ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isUpdatingOrder}
+                          onClick={() => handleQuickOrder(order._id, "Completed")}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Settle</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isUpdatingOrder}
+                          onClick={() => handleQuickOrder(order._id, "Cancel")}
+                          className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600"
+                          title="Cancel Order"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
+                          order.status === "Completed"
+                            ? "bg-emerald-50 text-emerald-600"
+                            : "bg-rose-50 text-rose-600"
+                        }`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Settle</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isUpdatingOrder}
-                        onClick={() => handleQuickOrder(order._id, "Cancel")}
-                        className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600"
-                        title="Cancel Order"
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <span
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
-                        order.status === "Completed"
-                          ? "bg-emerald-50 text-emerald-600"
-                          : "bg-rose-50 text-rose-600"
-                      }`}
-                    >
-                      {order.status}
-                    </span>
-                  )}
-                </div>
-              ))}
+                        {order.status}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <PaginationBar
+                compact
+                page={safeOrderPage}
+                totalPages={totalRecentOrderPages}
+                totalItems={recentOrders.length}
+                pageSize={overviewPageSize}
+                onPageChange={setRecentOrderPage}
+                itemLabel="recent"
+              />
             </div>
           )}
         </div>
@@ -380,61 +508,87 @@ export default function OverviewSection({
               No withdrawal requests yet.
             </p>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {recentWithdrawals.slice(0, 6).map((w) => (
-                <div
-                  key={w._id}
-                  className="py-3 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-extrabold text-slate-900">
-                        ₹{w.netAmount.toLocaleString("en-IN")}
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-500 truncate">
-                        {w.bankSnapshot.upiId}
-                      </span>
+            <div className="space-y-2">
+              <div className="divide-y divide-slate-100">
+                {pagedRecentWithdrawals.map((w) => (
+                  <div
+                    key={w._id}
+                    className="py-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          ₹{w.netAmount.toLocaleString("en-IN")}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500 truncate">
+                          {w.bankSnapshot.upiId}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-500 mt-0.5 truncate">
+                        {w.user?.username || "User"} • {w.bankSnapshot.bankName} (
+                        <span className="font-mono font-bold text-slate-700">
+                          {getFullWithdrawalAccountNumber(w)}
+                        </span>
+                        )
+                      </p>
                     </div>
-                    <p className="text-[11.5px] text-slate-500 mt-0.5 truncate">
-                      {w.user?.username || "User"} • {w.bankSnapshot.bankName} (••••
-                      {w.bankSnapshot.accountNumberLast4})
-                    </p>
-                  </div>
 
-                  {w.status === "Pending" ? (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={isUpdatingWithdrawal}
-                        onClick={() => handleQuickWithdraw(w._id, "Completed")}
-                        className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1"
+                    {w.status === "Pending" || w.status === "Processing" ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {w.status === "Pending" && (
+                          <button
+                            type="button"
+                            disabled={isUpdatingWithdrawal}
+                            onClick={() =>
+                              handleQuickWithdraw(w._id, "Processing")
+                            }
+                            className="px-2 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-extrabold"
+                          >
+                            Processing
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isUpdatingWithdrawal}
+                          onClick={() => handleQuickWithdraw(w._id, "Completed")}
+                          className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-extrabold flex items-center gap-1"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Success</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isUpdatingWithdrawal}
+                          onClick={() => handleQuickWithdraw(w._id, "Rejected")}
+                          className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600"
+                          title="Reject & Refund"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
+                          w.status === "Completed"
+                            ? "bg-emerald-50 text-emerald-600"
+                            : "bg-rose-50 text-rose-600"
+                        }`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Pay</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isUpdatingWithdrawal}
-                        onClick={() => handleQuickWithdraw(w._id, "Rejected")}
-                        className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600"
-                        title="Reject & Refund"
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <span
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold shrink-0 ${
-                        w.status === "Completed"
-                          ? "bg-emerald-50 text-emerald-600"
-                          : "bg-rose-50 text-rose-600"
-                      }`}
-                    >
-                      {w.status}
-                    </span>
-                  )}
-                </div>
-              ))}
+                        {w.status}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <PaginationBar
+                compact
+                page={safeWithdrawPage}
+                totalPages={totalRecentWithdrawPages}
+                totalItems={recentWithdrawals.length}
+                pageSize={overviewPageSize}
+                onPageChange={setRecentWithdrawPage}
+                itemLabel="recent"
+              />
             </div>
           )}
         </div>

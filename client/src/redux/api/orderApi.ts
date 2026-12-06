@@ -16,6 +16,47 @@ export interface MarketOverview {
   };
 }
 
+export const GAME_PLATFORMS = [
+  "1win",
+  "Dafabet",
+  "1xbet",
+  "Mostbet",
+  "Reddy anna",
+  "Betway",
+  "Stake",
+  "Bc game",
+  "Parimatch",
+  "Bdg game",
+] as const;
+
+export function getGameBadgeClasses(gameName?: string | null): string {
+  const normalized = (gameName || "").trim().toLowerCase();
+  switch (normalized) {
+    case "1win":
+      return "bg-sky-50 text-sky-700 border-sky-200/80";
+    case "dafabet":
+      return "bg-rose-50 text-rose-700 border-rose-200/80";
+    case "1xbet":
+      return "bg-blue-50 text-blue-700 border-blue-200/80";
+    case "mostbet":
+      return "bg-orange-50 text-orange-700 border-orange-200/80";
+    case "reddy anna":
+      return "bg-amber-50 text-amber-800 border-amber-200/80";
+    case "betway":
+      return "bg-emerald-50 text-emerald-700 border-emerald-200/80";
+    case "stake":
+      return "bg-indigo-50 text-indigo-700 border-indigo-200/80";
+    case "bc game":
+      return "bg-teal-50 text-teal-700 border-teal-200/80";
+    case "parimatch":
+      return "bg-yellow-50 text-yellow-800 border-yellow-300/80";
+    case "bdg game":
+      return "bg-purple-50 text-purple-700 border-purple-200/80";
+    default:
+      return "bg-violet-50 text-violet-700 border-violet-200/80";
+  }
+}
+
 export interface InrPackageItem {
   _id: string;
   amount: number;
@@ -23,6 +64,9 @@ export interface InrPackageItem {
   percent: number;
   totalReturn: number;
   paymentMethod: string;
+  gameName?: string;
+  expiryMinutes?: number;
+  expirySeconds?: number;
   isActive: boolean;
 }
 
@@ -30,6 +74,7 @@ export interface BuyOrderRecord {
   _id: string;
   orderNumber: string;
   type: "INR" | "USDT";
+  gameName?: string | null;
   amount: number;
   inrEquivalent: number;
   rate: number;
@@ -99,6 +144,7 @@ export const orderApi = apiSlice.injectEndpoints({
         amount?: number;
         percent?: number;
         paymentMethod?: string;
+        gameName?: string;
         utrOrTxHash?: string;
       }
     >({

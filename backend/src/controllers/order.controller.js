@@ -55,6 +55,7 @@ const createInrBuyOrder = asyncHandler(async (req, res) => {
     packageId: req.body.packageId,
     amount: req.body.amount,
     percent: req.body.percent,
+    gameName: req.body.gameName,
     utrOrTxHash: req.body.utrOrTxHash,
     paymentProofUrl,
   });

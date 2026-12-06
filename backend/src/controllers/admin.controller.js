@@ -19,16 +19,35 @@ const getUsers = asyncHandler(async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "20", 10)));
   const { items, pagination } = await adminService.listUsers({
     search: req.query.search || "",
-    role: req.query.role || "All",
+    role: req.query.role || "user",
+    status: req.query.status || "All",
     page,
     limit,
   });
 
   return sendSuccess(res, {
     statusCode: 200,
-    message: "Users fetched",
+    message: "Accounts fetched",
     data: items,
     meta: pagination,
+  });
+});
+
+const createUser = asyncHandler(async (req, res) => {
+  const created = await adminService.createUserByAdmin(req.body);
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: `${created.role === "admin" ? "Admin" : "User"} account ${created.username} created!`,
+    data: created,
+  });
+});
+
+const getUserDetail = asyncHandler(async (req, res) => {
+  const detail = await adminService.getUserFullDetail(req.params.id);
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: "User full details fetched",
+    data: detail,
   });
 });
 
@@ -40,8 +59,47 @@ const updateUser = asyncHandler(async (req, res) => {
   );
   return sendSuccess(res, {
     statusCode: 200,
-    message: `User ${updated.username} updated successfully`,
+    message: `Account ${updated.username} updated successfully`,
     data: updated,
+  });
+});
+
+const deleteUser = asyncHandler(async (req, res) => {
+  const result = await adminService.deleteUserByAdmin(req.params.id, req.user);
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: `Account ${result.uid} deleted permanently`,
+    data: result,
+  });
+});
+
+const addUserBank = asyncHandler(async (req, res) => {
+  const bank = await adminService.adminCreateUserBank(req.params.id, req.body);
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: "Bank account added for user",
+    data: bank,
+  });
+});
+
+const updateUserBank = asyncHandler(async (req, res) => {
+  const bank = await adminService.adminUpdateUserBank(
+    req.params.id,
+    req.params.bankId,
+    req.body
+  );
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: "User bank details updated!",
+    data: bank,
+  });
+});
+
+const deleteUserBank = asyncHandler(async (req, res) => {
+  await adminService.adminDeleteUserBank(req.params.id, req.params.bankId);
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: "User bank account removed",
   });
 });
 
@@ -82,6 +140,7 @@ const getWithdrawals = asyncHandler(async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "20", 10)));
   const { items, pagination } = await adminService.listAllWithdrawals({
     status: req.query.status || "All",
+    frequency: req.query.frequency || "All",
     search: req.query.search || "",
     page,
     limit,
@@ -107,12 +166,18 @@ const updateWithdrawalStatus = asyncHandler(async (req, res) => {
   });
 });
 
-const getPackages = asyncHandler(async (_req, res) => {
-  const packages = await adminService.listAllPackages();
+const getPackages = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page || "1", 10));
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "12", 10)));
+  const { items, pagination } = await adminService.listAllPackages({
+    page,
+    limit,
+  });
   return sendSuccess(res, {
     statusCode: 200,
     message: "All packages fetched",
-    data: packages,
+    data: items,
+    meta: pagination,
   });
 });
 
@@ -142,12 +207,19 @@ const deletePackage = asyncHandler(async (req, res) => {
   });
 });
 
-const getMessages = asyncHandler(async (_req, res) => {
-  const messages = await adminService.listAllMessages();
+const getMessages = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page || "1", 10));
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "10", 10)));
+  const { items, pagination } = await adminService.listAllMessages({
+    search: req.query.search || "",
+    page,
+    limit,
+  });
   return sendSuccess(res, {
     statusCode: 200,
     message: "All broadcast messages fetched",
-    data: messages,
+    data: items,
+    meta: pagination,
   });
 });
 
@@ -177,12 +249,19 @@ const deleteMessage = asyncHandler(async (req, res) => {
   });
 });
 
-const getArticles = asyncHandler(async (_req, res) => {
-  const articles = await adminService.listAllArticles();
+const getArticles = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page || "1", 10));
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || "10", 10)));
+  const { items, pagination } = await adminService.listAllArticles({
+    search: req.query.search || "",
+    page,
+    limit,
+  });
   return sendSuccess(res, {
     statusCode: 200,
     message: "All articles fetched",
-    data: articles,
+    data: items,
+    meta: pagination,
   });
 });
 
@@ -233,7 +312,13 @@ const updateSettings = asyncHandler(async (req, res) => {
 module.exports = {
   getOverview,
   getUsers,
+  createUser,
+  getUserDetail,
   updateUser,
+  deleteUser,
+  addUserBank,
+  updateUserBank,
+  deleteUserBank,
   getBuyOrders,
   updateBuyOrderStatus,
   getWithdrawals,

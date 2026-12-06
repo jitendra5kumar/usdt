@@ -26,8 +26,25 @@ const orderPackageSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      default: "Bank",
+      default: "UPI",
       trim: true,
+    },
+    gameName: {
+      type: String,
+      default: "1win",
+      trim: true,
+    },
+    expiryMinutes: {
+      type: Number,
+      default: 5,
+      min: 1,
+      max: 180,
+    },
+    expirySeconds: {
+      type: Number,
+      default: 30,
+      min: 5,
+      max: 3600,
     },
     isActive: {
       type: Boolean,

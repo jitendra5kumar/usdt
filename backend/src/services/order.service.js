@@ -199,6 +199,7 @@ const createInrBuyOrder = async ({
   packageId,
   amount,
   percent,
+  gameName,
   utrOrTxHash,
   paymentProofUrl,
 }) => {
@@ -224,15 +225,18 @@ const createInrBuyOrder = async ({
       ? pkg.income
       : Math.round((finalAmount * finalPercent) / 100);
   const finalTotalReturn = finalAmount + finalIncome;
+  const finalGameName = gameName || (pkg && pkg.gameName) || null;
+  const validityMinutes = (pkg && pkg.expiryMinutes) || 15;
 
   const orderNumber = await createUniqueOrderNumber("ORD");
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + validityMinutes * 60 * 1000);
 
   const order = await BuyOrder.create({
     user: userId,
     orderNumber,
     type: "INR",
     package: pkg ? pkg._id : null,
+    gameName: finalGameName,
     amount: finalAmount,
     inrEquivalent: finalAmount,
     rate: 1,

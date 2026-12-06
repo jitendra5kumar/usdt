@@ -80,7 +80,6 @@ export const authApi = apiSlice.injectEndpoints({
       {
         mobileNumber: string;
         password: string;
-        otp: string;
       }
     >({
       query: (body) => ({

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   ShieldCheck,
@@ -18,7 +18,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   useLoginMutation,
   useLogoutMutation,
-  useSendOtpMutation,
 } from "@/redux/api/authApi";
 import { useAppSelector } from "@/redux/hooks";
 import { extractErrorMessage } from "@/services/api";
@@ -28,41 +27,18 @@ export default function AdminAuthGate() {
 
   const [mobileNumber, setMobileNumber] = useState("9999999999");
   const [password, setPassword] = useState("");
-  const [otp, setOtp] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [countdown, setCountdown] = useState(0);
   const [toast, setToast] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
-  const [sendOtp, { isLoading: isSendingOtp }] = useSendOtpMutation();
   const [login, { isLoading: isLoggingIn }] = useLoginMutation();
   const [logout, { isLoading: isLoggingOut }] = useLogoutMutation();
-
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [countdown]);
 
   const showToast = (text: string, type: "success" | "error" = "success") => {
     setToast({ text, type });
     setTimeout(() => setToast(null), 3500);
-  };
-
-  const handleSendOtp = async () => {
-    if (!mobileNumber || mobileNumber.length < 10) {
-      showToast("Enter a valid 10-digit admin mobile number", "error");
-      return;
-    }
-    try {
-      const res = await sendOtp({ mobileNumber, purpose: "login" }).unwrap();
-      setCountdown(60);
-      showToast(res.message || "Admin verification OTP sent", "success");
-    } catch (err) {
-      showToast(extractErrorMessage(err, "Failed to send OTP"), "error");
-    }
   };
 
   const handleAdminLogin = async (e: React.FormEvent) => {
@@ -75,13 +51,9 @@ export default function AdminAuthGate() {
       showToast("Enter your admin password", "error");
       return;
     }
-    if (!otp || otp.length < 6) {
-      showToast("Enter the 6-digit verification OTP", "error");
-      return;
-    }
 
     try {
-      const res = await login({ mobileNumber, password, otp }).unwrap();
+      const res = await login({ mobileNumber, password }).unwrap();
       if (res.data?.user?.role !== "admin") {
         showToast("This account does not have admin privileges", "error");
         return;
@@ -213,39 +185,6 @@ export default function AdminAuthGate() {
                     ) : (
                       <Eye className="w-4 h-4" />
                     )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">
-                  Verification OTP
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 flex items-center h-12 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 focus-within:bg-white focus-within:border-orange-500 transition-all">
-                    <ShieldCheck className="w-4 h-4 text-slate-400 mr-2" />
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={otp}
-                      onChange={(e) =>
-                        setOtp(e.target.value.replace(/\D/g, ""))
-                      }
-                      placeholder="6-digit OTP"
-                      className="w-full bg-transparent text-sm font-semibold text-slate-900 focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSendOtp}
-                    disabled={countdown > 0 || isSendingOtp}
-                    className="h-12 px-4 rounded-2xl bg-orange-50 border border-orange-200 text-orange-600 text-xs font-extrabold hover:bg-orange-100 disabled:opacity-60 transition-all"
-                  >
-                    {isSendingOtp
-                      ? "Sending..."
-                      : countdown > 0
-                      ? `${countdown}s`
-                      : "Get OTP"}
                   </button>
                 </div>
               </div>

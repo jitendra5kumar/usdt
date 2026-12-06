@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   FileSpreadsheet,
   Clock,
+  Loader2,
   CheckCircle2,
   XCircle,
 } from "lucide-react";
@@ -97,6 +98,8 @@ export default function SellHistoryPage() {
                   className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold flex items-center gap-1 ${
                     item.status === "Completed"
                       ? "bg-emerald-50 text-emerald-600 border border-emerald-200/70"
+                      : item.status === "Processing"
+                      ? "bg-sky-50 text-sky-700 border border-sky-200/70"
                       : item.status === "Pending"
                       ? "bg-orange-50 text-orange-600 border border-orange-200/70"
                       : "bg-rose-50 text-rose-600 border border-rose-200/70"
@@ -104,6 +107,9 @@ export default function SellHistoryPage() {
                 >
                   {item.status === "Completed" && (
                     <CheckCircle2 className="w-3 h-3" />
+                  )}
+                  {item.status === "Processing" && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
                   )}
                   {item.status === "Pending" && <Clock className="w-3 h-3" />}
                   {item.status === "Rejected" && <XCircle className="w-3 h-3" />}

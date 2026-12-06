@@ -23,6 +23,7 @@ const withdrawalSchema = new mongoose.Schema(
     bankSnapshot: {
       bankName: { type: String, required: true },
       accountHolder: { type: String, required: true },
+      accountNumber: { type: String, default: "" },
       accountNumberLast4: { type: String, required: true },
       ifscCode: { type: String, required: true },
       upiId: { type: String, required: true },
@@ -44,7 +45,7 @@ const withdrawalSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["Pending", "Completed", "Rejected"],
+      enum: ["Pending", "Processing", "Completed", "Rejected"],
       default: "Pending",
       index: true,
     },

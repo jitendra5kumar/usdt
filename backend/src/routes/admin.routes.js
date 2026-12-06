@@ -3,7 +3,9 @@ const adminController = require("../controllers/admin.controller");
 const { protect, authorize } = require("../middlewares/auth.middleware");
 const validate = require("../middlewares/validate.middleware");
 const {
+  adminCreateUserSchema,
   adminUpdateUserSchema,
+  adminBankAccountSchema,
   updatePlatformSettingsSchema,
 } = require("../validators/admin.validator");
 const {
@@ -25,13 +27,32 @@ router.use(protect, authorize("admin"));
 // Overview Analytics & KPIs
 router.get("/overview", adminController.getOverview);
 
-// Users & Wallet Adjustments
+// Users & Admins Directory, Detail, Block/Unblock, Delete & Bank CRUD
 router.get("/users", adminController.getUsers);
+router.post(
+  "/users",
+  validate(adminCreateUserSchema),
+  adminController.createUser
+);
+router.get("/users/:id", adminController.getUserDetail);
 router.patch(
   "/users/:id",
   validate(adminUpdateUserSchema),
   adminController.updateUser
 );
+router.delete("/users/:id", adminController.deleteUser);
+
+router.post(
+  "/users/:id/banks",
+  validate(adminBankAccountSchema),
+  adminController.addUserBank
+);
+router.put(
+  "/users/:id/banks/:bankId",
+  validate(adminBankAccountSchema),
+  adminController.updateUserBank
+);
+router.delete("/users/:id/banks/:bankId", adminController.deleteUserBank);
 
 // Buy Orders Management
 router.get("/orders", adminController.getBuyOrders);

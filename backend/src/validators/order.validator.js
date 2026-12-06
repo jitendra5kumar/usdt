@@ -12,6 +12,7 @@ const buyInrSchema = z.object({
         .optional(),
       percent: z.coerce.number().min(3).max(20).optional(),
       paymentMethod: z.string().trim().max(30).optional(),
+      gameName: z.string().trim().max(60).optional(),
       utrOrTxHash: z.string().trim().max(120).optional(),
     })
     .refine((data) => Boolean(data.packageId || data.amount), {
@@ -45,7 +46,10 @@ const packageBodySchema = z.object({
     percent: z.coerce.number().min(0).max(100),
     income: z.coerce.number().min(0).optional(),
     totalReturn: z.coerce.number().positive().optional(),
-    paymentMethod: z.string().trim().optional().default("Bank"),
+    paymentMethod: z.string().trim().optional().default("UPI"),
+    gameName: z.string().trim().min(1).max(60).optional().default("1win"),
+    expiryMinutes: z.coerce.number().int().min(1).max(180).optional().default(5),
+    expirySeconds: z.coerce.number().int().min(5).max(3600).optional().default(30),
     isActive: z.boolean().optional().default(true),
     sortOrder: z.coerce.number().int().optional().default(0),
   }),

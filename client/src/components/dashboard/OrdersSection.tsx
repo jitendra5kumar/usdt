@@ -6,13 +6,13 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
+import PaginationBar from "./PaginationBar";
 import {
   useGetAdminBuyOrdersQuery,
   useUpdateAdminOrderStatusMutation,
 } from "@/redux/api/adminApi";
+import { getGameBadgeClasses } from "@/redux/api/orderApi";
 import { extractErrorMessage } from "@/services/api";
 
 interface OrdersSectionProps {
@@ -24,13 +24,14 @@ export default function OrdersSection({ onNotify }: OrdersSectionProps) {
   const [type, setType] = useState<string>("All");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const { data: res, isLoading } = useGetAdminBuyOrdersQuery({
     status,
     type,
     search,
     page,
-    limit: 15,
+    limit: pageSize,
   });
   const [updateOrderStatus, { isLoading: isUpdating }] =
     useUpdateAdminOrderStatusMutation();
@@ -163,20 +164,31 @@ export default function OrdersSection({ onNotify }: OrdersSectionProps) {
                       </p>
                     </td>
                     <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-extrabold mr-1.5 ${
-                          order.type === "USDT"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-orange-50 text-orange-700"
-                        }`}
-                      >
-                        {order.type}
-                      </span>
-                      <span className="font-black text-slate-900 text-sm">
-                        {order.type === "INR"
-                          ? `₹${order.amount.toLocaleString("en-IN")}`
-                          : `${order.amount} USDT`}
-                      </span>
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-extrabold mr-1.5 ${
+                            order.type === "USDT"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-orange-50 text-orange-700"
+                          }`}
+                        >
+                          {order.type}
+                        </span>
+                        <span className="font-black text-slate-900 text-sm">
+                          {order.type === "INR"
+                            ? `₹${order.amount.toLocaleString("en-IN")}`
+                            : `${order.amount} USDT`}
+                        </span>
+                      </div>
+                      {order.gameName && (
+                        <span
+                          className={`inline-block mt-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${getGameBadgeClasses(
+                            order.gameName
+                          )}`}
+                        >
+                          {order.gameName}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4">
                       <p className="font-extrabold text-emerald-600 text-sm">
@@ -245,31 +257,18 @@ export default function OrdersSection({ onNotify }: OrdersSectionProps) {
         </div>
 
         {/* Pagination Footer */}
-        {meta && meta.totalPages > 1 && (
-          <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-600">
-            <span>
-              Page {meta.page} of {meta.totalPages} ({meta.total} total)
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={page >= meta.totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="p-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
+        <PaginationBar
+          page={meta?.page ?? page}
+          totalPages={meta?.totalPages ?? 1}
+          totalItems={meta?.total ?? orders.length}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+          itemLabel="buy orders"
+        />
       </div>
     </div>
   );

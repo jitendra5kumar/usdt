@@ -192,7 +192,7 @@ const registerUser = async ({ mobileNumber, password, invitationCode, otp }) => 
   };
 };
 
-const loginUser = async ({ mobileNumber, password, otp }) => {
+const loginUser = async ({ mobileNumber, password }) => {
   const user = await User.findOne({ mobileNumber }).select("+password +refreshTokenHash");
   if (!user) {
     throw new AppError(
@@ -201,12 +201,17 @@ const loginUser = async ({ mobileNumber, password, otp }) => {
     );
   }
 
+  if (user.isBlocked) {
+    throw new AppError(
+      "Your account has been blocked by administrator. Please contact support.",
+      403
+    );
+  }
+
   const isPasswordValid = await user.comparePassword(password);
   if (!isPasswordValid) {
     throw new AppError("Incorrect password. Please enter the right password.", 401);
   }
-
-  await verifyOtp({ mobileNumber, otp, purpose: "login" });
 
   const { accessToken, refreshToken } = signTokens(user);
   user.refreshTokenHash = hashToken(refreshToken);
@@ -235,6 +240,14 @@ const refreshUserTokens = async (incomingRefreshToken) => {
   const user = await User.findById(decoded.sub).select("+refreshTokenHash");
   if (!user || !user.refreshTokenHash) {
     throw new AppError("Session expired. Please sign in again.", 401);
+  }
+  if (user.isBlocked) {
+    user.refreshTokenHash = null;
+    await user.save();
+    throw new AppError(
+      "Your account has been blocked by administrator.",
+      403
+    );
   }
 
   const incomingHash = hashToken(incomingRefreshToken);

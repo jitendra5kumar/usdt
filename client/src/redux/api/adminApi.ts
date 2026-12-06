@@ -2,6 +2,8 @@ import { apiSlice, type ApiEnvelope } from "./apiSlice";
 import type { UserProfile } from "@/redux/slices/authSlice";
 import type { BuyOrderRecord, InrPackageItem } from "./orderApi";
 import type { WithdrawalRecord } from "./withdrawalApi";
+import type { BankAccountRecord } from "./bankApi";
+import type { QuotaTransactionRecord } from "./walletApi";
 import type { ArticleGuideItem, BroadcastMessageItem } from "./contentApi";
 
 export interface AdminUserSummary {
@@ -9,6 +11,7 @@ export interface AdminUserSummary {
   uid: string;
   username: string;
   mobileNumber: string;
+  inviteCode?: string;
 }
 
 export interface AdminBuyOrderItem extends Omit<BuyOrderRecord, "user"> {
@@ -17,6 +20,9 @@ export interface AdminBuyOrderItem extends Omit<BuyOrderRecord, "user"> {
 
 export interface AdminWithdrawalItem extends WithdrawalRecord {
   user?: AdminUserSummary | null;
+  withdrawalNumber?: number;
+  withdrawalAttempt?: number;
+  userTotalWithdrawals?: number;
 }
 
 export interface AdminChartPoint {
@@ -30,24 +36,63 @@ export interface AdminChartPoint {
 export interface AdminOverviewData {
   kpis: {
     totalUsers: number;
+    totalAdmins?: number;
+    blockedUsers?: number;
     todaySignups: number;
     vipUsers: number;
     totalTcoinLiability: number;
     totalCommissionsPaid: number;
     completedOrdersCount: number;
     totalDepositVolumeInr: number;
+    todayDepositOrdersCount?: number;
+    todayDepositVolumeInr?: number;
     totalInrOrdersVolume: number;
     totalUsdtUnitsVolume: number;
     totalOrderIncomePaid: number;
     pendingBuyOrdersCount: number;
     completedWithdrawalsCount: number;
     totalCompletedPayoutsInr: number;
+    todayWithdrawalsCount?: number;
+    todayWithdrawalsAmountInr?: number;
     pendingWithdrawalsCount: number;
     pendingWithdrawalsAmountInr: number;
   };
   chartTrend: AdminChartPoint[];
   recentBuyOrders: AdminBuyOrderItem[];
   recentWithdrawals: AdminWithdrawalItem[];
+}
+
+export interface AdminTeamMemberDetail {
+  _id: string;
+  uid: string;
+  username: string;
+  mobileNumber: string;
+  isBlocked: boolean;
+  tcoinBalance: number;
+  level: 1 | 2 | 3;
+  joinedAt: string;
+  commissionContributed: number;
+}
+
+export interface AdminUserFullDetail {
+  user: UserProfile & {
+    referredBy?: AdminUserSummary | null;
+    lastLoginAt?: string | null;
+  };
+  bankAccounts: BankAccountRecord[];
+  buyOrders: BuyOrderRecord[];
+  withdrawals: WithdrawalRecord[];
+  quotaHistory: QuotaTransactionRecord[];
+  team: {
+    totalMembers: number;
+    totalCommission: number;
+    tiers: {
+      level1: { count: number; commission: number };
+      level2: { count: number; commission: number };
+      level3: { count: number; commission: number };
+    };
+    sponsoredMembers: AdminTeamMemberDetail[];
+  };
 }
 
 export interface PlatformSettingsRecord {
@@ -82,15 +127,23 @@ export const adminApi = apiSlice.injectEndpoints({
       providesTags: ["AdminOverview"],
     }),
 
-    // Users Management
+    // Users & Admins Directory
     getAdminUsers: builder.query<
       ApiEnvelope<UserProfile[]>,
-      { search?: string; role?: string; page?: number; limit?: number } | void
+      {
+        search?: string;
+        role?: "user" | "admin" | "All";
+        status?: "All" | "Active" | "Blocked";
+        page?: number;
+        limit?: number;
+      } | void
     >({
       query: (params) => {
         const sp = new URLSearchParams();
         if (params?.search) sp.set("search", params.search);
-        if (params?.role && params.role !== "All") sp.set("role", params.role);
+        if (params?.role) sp.set("role", params.role);
+        if (params?.status && params.status !== "All")
+          sp.set("status", params.status);
         if (params?.page) sp.set("page", String(params.page));
         if (params?.limit) sp.set("limit", String(params.limit));
         const qs = sp.toString();
@@ -99,13 +152,43 @@ export const adminApi = apiSlice.injectEndpoints({
       providesTags: ["AdminUsers"],
     }),
 
+    createAdminUser: builder.mutation<
+      ApiEnvelope<UserProfile>,
+      {
+        mobileNumber: string;
+        password: string;
+        username?: string;
+        role: "user" | "admin";
+        isVip?: boolean;
+      }
+    >({
+      query: (body) => ({
+        url: "/admin/users",
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["AdminUsers", "AdminOverview"],
+    }),
+
+    getAdminUserDetail: builder.query<
+      ApiEnvelope<AdminUserFullDetail>,
+      string
+    >({
+      query: (id) => `/admin/users/${id}`,
+      providesTags: (_res, _err, id) => [{ type: "AdminUserDetail", id }],
+    }),
+
     updateAdminUser: builder.mutation<
       ApiEnvelope<UserProfile>,
       {
         id: string;
+        username?: string;
+        mobileNumber?: string;
+        newPassword?: string;
         role?: "user" | "admin";
         isVip?: boolean;
         isVerified?: boolean;
+        isBlocked?: boolean;
         balanceAdjustment?: number;
         adjustmentReason?: string;
       }
@@ -115,13 +198,87 @@ export const adminApi = apiSlice.injectEndpoints({
         method: "PATCH",
         body,
       }),
-      invalidatesTags: [
+      invalidatesTags: (_res, _err, { id }) => [
         "AdminUsers",
+        { type: "AdminUserDetail", id },
         "AdminOverview",
         "User",
         "Wallet",
         "Stats",
         "Quota",
+      ],
+    }),
+
+    deleteAdminUser: builder.mutation<
+      ApiEnvelope<{ deletedId: string; uid: string }>,
+      string
+    >({
+      query: (id) => ({
+        url: `/admin/users/${id}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["AdminUsers", "AdminOverview"],
+    }),
+
+    // Admin User Bank Account CRUD
+    addAdminUserBank: builder.mutation<
+      ApiEnvelope<BankAccountRecord>,
+      {
+        userId: string;
+        bankName: string;
+        accountHolder: string;
+        accountNumber: string;
+        ifscCode: string;
+        upiId: string;
+        isPrimary?: boolean;
+      }
+    >({
+      query: ({ userId, ...body }) => ({
+        url: `/admin/users/${userId}/banks`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: (_res, _err, { userId }) => [
+        { type: "AdminUserDetail", id: userId },
+        "Banks",
+      ],
+    }),
+
+    updateAdminUserBank: builder.mutation<
+      ApiEnvelope<BankAccountRecord>,
+      {
+        userId: string;
+        bankId: string;
+        bankName: string;
+        accountHolder: string;
+        accountNumber: string;
+        ifscCode: string;
+        upiId: string;
+        isPrimary?: boolean;
+      }
+    >({
+      query: ({ userId, bankId, ...body }) => ({
+        url: `/admin/users/${userId}/banks/${bankId}`,
+        method: "PUT",
+        body,
+      }),
+      invalidatesTags: (_res, _err, { userId }) => [
+        { type: "AdminUserDetail", id: userId },
+        "Banks",
+      ],
+    }),
+
+    deleteAdminUserBank: builder.mutation<
+      ApiEnvelope<null>,
+      { userId: string; bankId: string }
+    >({
+      query: ({ userId, bankId }) => ({
+        url: `/admin/users/${userId}/banks/${bankId}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_res, _err, { userId }) => [
+        { type: "AdminUserDetail", id: userId },
+        "Banks",
       ],
     }),
 
@@ -163,6 +320,7 @@ export const adminApi = apiSlice.injectEndpoints({
         "AdminOrders",
         "AdminOverview",
         "AdminUsers",
+        "AdminUserDetail",
         "BuyOrders",
         "User",
         "Wallet",
@@ -176,12 +334,20 @@ export const adminApi = apiSlice.injectEndpoints({
     // Withdrawals Management
     getAdminWithdrawals: builder.query<
       ApiEnvelope<AdminWithdrawalItem[]>,
-      { status?: string; search?: string; page?: number; limit?: number } | void
+      {
+        status?: string;
+        frequency?: string;
+        search?: string;
+        page?: number;
+        limit?: number;
+      } | void
     >({
       query: (params) => {
         const sp = new URLSearchParams();
         if (params?.status && params.status !== "All")
           sp.set("status", params.status);
+        if (params?.frequency && params.frequency !== "All")
+          sp.set("frequency", params.frequency);
         if (params?.search) sp.set("search", params.search);
         if (params?.page) sp.set("page", String(params.page));
         if (params?.limit) sp.set("limit", String(params.limit));
@@ -193,7 +359,11 @@ export const adminApi = apiSlice.injectEndpoints({
 
     updateAdminWithdrawalStatus: builder.mutation<
       ApiEnvelope<AdminWithdrawalItem>,
-      { id: string; status: "Completed" | "Rejected"; remarks?: string }
+      {
+        id: string;
+        status: "Processing" | "Completed" | "Rejected";
+        remarks?: string;
+      }
     >({
       query: ({ id, ...body }) => ({
         url: `/admin/withdrawals/${id}/status`,
@@ -204,6 +374,7 @@ export const adminApi = apiSlice.injectEndpoints({
         "AdminWithdrawals",
         "AdminOverview",
         "AdminUsers",
+        "AdminUserDetail",
         "Withdrawals",
         "User",
         "Wallet",
@@ -213,8 +384,17 @@ export const adminApi = apiSlice.injectEndpoints({
     }),
 
     // INR Packages CRUD
-    getAdminPackages: builder.query<ApiEnvelope<AdminPackageItem[]>, void>({
-      query: () => "/admin/packages",
+    getAdminPackages: builder.query<
+      ApiEnvelope<AdminPackageItem[]>,
+      { page?: number; limit?: number } | void
+    >({
+      query: (params) => {
+        const sp = new URLSearchParams();
+        if (params?.page) sp.set("page", String(params.page));
+        if (params?.limit) sp.set("limit", String(params.limit));
+        const qs = sp.toString();
+        return qs ? `/admin/packages?${qs}` : "/admin/packages";
+      },
       providesTags: ["AdminPackages"],
     }),
 
@@ -226,6 +406,9 @@ export const adminApi = apiSlice.injectEndpoints({
         income?: number;
         totalReturn?: number;
         paymentMethod?: string;
+        gameName?: string;
+        expiryMinutes?: number;
+        expirySeconds?: number;
         isActive?: boolean;
         sortOrder?: number;
       }
@@ -247,6 +430,9 @@ export const adminApi = apiSlice.injectEndpoints({
         income?: number;
         totalReturn?: number;
         paymentMethod?: string;
+        gameName?: string;
+        expiryMinutes?: number;
+        expirySeconds?: number;
         isActive?: boolean;
         sortOrder?: number;
       }
@@ -268,8 +454,18 @@ export const adminApi = apiSlice.injectEndpoints({
     }),
 
     // Broadcast Messages CRUD
-    getAdminMessages: builder.query<ApiEnvelope<AdminMessageItem[]>, void>({
-      query: () => "/admin/messages",
+    getAdminMessages: builder.query<
+      ApiEnvelope<AdminMessageItem[]>,
+      { search?: string; page?: number; limit?: number } | void
+    >({
+      query: (params) => {
+        const sp = new URLSearchParams();
+        if (params?.search) sp.set("search", params.search);
+        if (params?.page) sp.set("page", String(params.page));
+        if (params?.limit) sp.set("limit", String(params.limit));
+        const qs = sp.toString();
+        return qs ? `/admin/messages?${qs}` : "/admin/messages";
+      },
       providesTags: ["AdminMessages"],
     }),
 
@@ -319,8 +515,18 @@ export const adminApi = apiSlice.injectEndpoints({
     }),
 
     // Articles CRUD
-    getAdminArticles: builder.query<ApiEnvelope<AdminArticleItem[]>, void>({
-      query: () => "/admin/articles",
+    getAdminArticles: builder.query<
+      ApiEnvelope<AdminArticleItem[]>,
+      { search?: string; page?: number; limit?: number } | void
+    >({
+      query: (params) => {
+        const sp = new URLSearchParams();
+        if (params?.search) sp.set("search", params.search);
+        if (params?.page) sp.set("page", String(params.page));
+        if (params?.limit) sp.set("limit", String(params.limit));
+        const qs = sp.toString();
+        return qs ? `/admin/articles?${qs}` : "/admin/articles";
+      },
       providesTags: ["AdminArticles"],
     }),
 
@@ -410,7 +616,13 @@ export const adminApi = apiSlice.injectEndpoints({
 export const {
   useGetAdminOverviewQuery,
   useGetAdminUsersQuery,
+  useCreateAdminUserMutation,
+  useGetAdminUserDetailQuery,
   useUpdateAdminUserMutation,
+  useDeleteAdminUserMutation,
+  useAddAdminUserBankMutation,
+  useUpdateAdminUserBankMutation,
+  useDeleteAdminUserBankMutation,
   useGetAdminBuyOrdersQuery,
   useUpdateAdminOrderStatusMutation,
   useGetAdminWithdrawalsQuery,

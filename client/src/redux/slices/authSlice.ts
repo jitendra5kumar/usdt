@@ -9,6 +9,7 @@ export interface UserProfile {
   role: "user" | "admin";
   isVerified: boolean;
   isVip: boolean;
+  isBlocked?: boolean;
   inviteCode: string;
   tcoinBalance: number;
   usdtBalance: number;

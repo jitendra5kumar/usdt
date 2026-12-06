@@ -57,6 +57,7 @@ const createWithdrawal = async (userId, { amount, bankAccountId }) => {
     bankSnapshot: {
       bankName: bankAccount.bankName,
       accountHolder: bankAccount.accountHolder,
+      accountNumber: bankAccount.accountNumber,
       accountNumberLast4: bankAccount.accountNumber.slice(-4),
       ifscCode: bankAccount.ifscCode,
       upiId: bankAccount.upiId,
@@ -92,7 +93,11 @@ const listWithdrawals = async (userId, { status = "All", page = 1, limit = 20 })
 
   const skip = (page - 1) * limit;
   const [items, total] = await Promise.all([
-    Withdrawal.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Withdrawal.find(query)
+      .populate("bankAccount", "accountNumber")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
     Withdrawal.countDocuments(query),
   ]);
 
@@ -108,17 +113,27 @@ const listWithdrawals = async (userId, { status = "All", page = 1, limit = 20 })
 };
 
 const adminUpdateWithdrawalStatus = async (withdrawalId, { status, remarks = "" }) => {
+  const allowedCurrentStatuses =
+    status === "Processing" ? ["Pending"] : ["Pending", "Processing"];
+
   const withdrawal = await Withdrawal.findOne({
     _id: withdrawalId,
-    status: "Pending",
+    status: { $in: allowedCurrentStatuses },
   });
 
   if (!withdrawal) {
-    throw new AppError("Pending withdrawal request not found", 404);
+    throw new AppError(
+      status === "Processing"
+        ? "Pending withdrawal request not found"
+        : "Active withdrawal request not found",
+      404
+    );
   }
 
   withdrawal.status = status;
-  withdrawal.processedAt = new Date();
+  if (status === "Completed" || status === "Rejected") {
+    withdrawal.processedAt = new Date();
+  }
   withdrawal.remarks = remarks;
   await withdrawal.save();
 

@@ -26,6 +26,11 @@ const buyOrderSchema = new mongoose.Schema(
       ref: "OrderPackage",
       default: null,
     },
+    gameName: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     amount: {
       type: Number,
       required: true,

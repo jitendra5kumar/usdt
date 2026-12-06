@@ -36,6 +36,12 @@ const protect = asyncHandler(async (req, _res, next) => {
   if (!user) {
     throw new AppError("User belonging to this token no longer exists", 401);
   }
+  if (user.isBlocked) {
+    throw new AppError(
+      "Your account has been blocked by administrator. Please contact support.",
+      403
+    );
+  }
 
   req.user = user;
   next();

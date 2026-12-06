@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   LayoutDashboard,
   ShoppingCart,
   Wallet,
   Users,
+  ShieldCheck,
   Package,
   Megaphone,
   Settings,
@@ -31,16 +33,29 @@ import PackagesSection from "@/components/dashboard/PackagesSection";
 import ContentSection from "@/components/dashboard/ContentSection";
 import SettingsSection from "@/components/dashboard/SettingsSection";
 
-type DashboardTab =
+export type DashboardTab =
   | "overview"
   | "orders"
   | "withdrawals"
   | "users"
+  | "admins"
   | "packages"
   | "content"
   | "settings";
 
-export default function DashboardPage() {
+const VALID_TABS: DashboardTab[] = [
+  "overview",
+  "orders",
+  "withdrawals",
+  "users",
+  "admins",
+  "packages",
+  "content",
+  "settings",
+];
+
+function DashboardContent() {
+  const searchParams = useSearchParams();
   const { user, isAuthenticated, isInitialized } = useAppSelector(
     (state) => state.auth
   );
@@ -52,7 +67,13 @@ export default function DashboardPage() {
     skip: !isAdmin,
   });
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
+  const queryTab = searchParams.get("tab") as DashboardTab | null;
+  const initialTab: DashboardTab =
+    queryTab && VALID_TABS.includes(queryTab) ? queryTab : "overview";
+
+  const [selectedTab, setSelectedTab] = useState<DashboardTab | null>(null);
+  const activeTab = selectedTab ?? initialTab;
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<{
     type: "success" | "error";
@@ -99,7 +120,8 @@ export default function DashboardPage() {
       icon: Wallet,
       badge: pendingWithdrawals,
     },
-    { id: "users", label: "Users & Wallets", icon: Users },
+    { id: "users", label: "Users", icon: Users },
+    { id: "admins", label: "Admins", icon: ShieldCheck },
     { id: "packages", label: "INR Packages", icon: Package },
     { id: "content", label: "Broadcast & Guides", icon: Megaphone },
     { id: "settings", label: "Platform Settings", icon: Settings },
@@ -158,7 +180,7 @@ export default function DashboardPage() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => setSelectedTab(item.id)}
                 className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-extrabold flex items-center justify-between transition-all ${
                   active
                     ? "bg-gradient-to-r from-[#ff6b00] to-[#ea580c] text-white shadow-[0_8px_20px_rgba(249,115,22,0.28)]"
@@ -244,7 +266,7 @@ export default function DashboardPage() {
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(item.id);
+                        setSelectedTab(item.id);
                         setMobileMenuOpen(false);
                       }}
                       className={`w-full px-3.5 py-2.5 rounded-2xl text-xs font-extrabold flex items-center justify-between ${
@@ -330,7 +352,7 @@ export default function DashboardPage() {
         <main className="flex-1 p-4 sm:p-7 max-w-[1440px] w-full mx-auto">
           {activeTab === "overview" && (
             <OverviewSection
-              onNavigateTab={(t) => setActiveTab(t as DashboardTab)}
+              onNavigateTab={(t) => setSelectedTab(t as DashboardTab)}
               onNotify={notify}
             />
           )}
@@ -338,12 +360,29 @@ export default function DashboardPage() {
           {activeTab === "withdrawals" && (
             <WithdrawalsSection onNotify={notify} />
           )}
-          {activeTab === "users" && <UsersSection onNotify={notify} />}
+          {activeTab === "users" && (
+            <UsersSection key="role-user" accountRole="user" onNotify={notify} />
+          )}
+          {activeTab === "admins" && (
+            <UsersSection
+              key="role-admin"
+              accountRole="admin"
+              onNotify={notify}
+            />
+          )}
           {activeTab === "packages" && <PackagesSection onNotify={notify} />}
           {activeTab === "content" && <ContentSection onNotify={notify} />}
           {activeTab === "settings" && <SettingsSection onNotify={notify} />}
         </main>
       </div>
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#f8fafc]" />}>
+      <DashboardContent />
+    </Suspense>
   );
 }

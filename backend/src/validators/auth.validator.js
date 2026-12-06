@@ -47,10 +47,6 @@ const loginSchema = z.object({
       .trim()
       .regex(mobileRegex, "Please enter a valid 10-digit mobile number"),
     password: z.string().min(6, "Please enter your password"),
-    otp: z
-      .string()
-      .trim()
-      .regex(otpRegex, "Please enter the 6-digit OTP"),
   }),
 });
 

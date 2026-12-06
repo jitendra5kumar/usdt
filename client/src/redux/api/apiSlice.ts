@@ -33,6 +33,7 @@ export const apiSlice = createApi({
     "Articles",
     "AdminOverview",
     "AdminUsers",
+    "AdminUserDetail",
     "AdminOrders",
     "AdminWithdrawals",
     "AdminPackages",
