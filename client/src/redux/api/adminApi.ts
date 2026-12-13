@@ -104,6 +104,8 @@ export interface PlatformSettingsRecord {
   inrRewardRateRange: string;
   inrSamplePay: number;
   inrSampleReceive: number;
+  minWithdrawalAmountInr?: number;
+  rynppUserToken?: string;
   maintenanceMode: boolean;
 }
 
@@ -189,6 +191,7 @@ export const adminApi = apiSlice.injectEndpoints({
         isVip?: boolean;
         isVerified?: boolean;
         isBlocked?: boolean;
+        needWithdrawAmount?: number;
         balanceAdjustment?: number;
         adjustmentReason?: string;
       }

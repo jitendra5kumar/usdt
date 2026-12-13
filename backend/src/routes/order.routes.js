@@ -13,9 +13,10 @@ const {
 
 const router = express.Router();
 
-// Public market overview & INR package listings
+// Public market overview, INR package listings & Rynpp payment webhook
 router.get("/market", orderController.getMarketOverview);
 router.get("/packages", orderController.getPackages);
+router.post(["/rynpp-webhook", "/callback"], orderController.rynppWebhook);
 
 // Admin CRUD for INR packages
 router.post(
@@ -45,6 +46,14 @@ router.get(
   protect,
   validate(listBuyOrdersSchema),
   orderController.getMyBuyOrders
+);
+
+router.get("/buy/:id", protect, orderController.getMyBuyOrderById);
+
+router.post(
+  "/buy/:id/verify-gateway",
+  protect,
+  orderController.verifyMyBuyOrderGateway
 );
 
 router.post(

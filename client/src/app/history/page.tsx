@@ -247,7 +247,23 @@ function BuyHistoryContent() {
                     </div>
                   </div>
 
-
+                  {order.status === "Confirming" &&
+                    order.type === "INR" &&
+                    order.paymentUrl && (
+                      <div className="mt-3 pt-3 border-t border-slate-100 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            router.push(
+                              `/inr-payment?orderId=${encodeURIComponent(order._id)}`
+                            )
+                          }
+                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#ff6b00] to-[#ea580c] text-white text-xs font-extrabold shadow-xs active:scale-95 transition-all"
+                        >
+                          Pay Now →
+                        </button>
+                      </div>
+                    )}
                 </motion.div>
               ))}
             </AnimatePresence>

@@ -6,6 +6,7 @@ const morgan = require("morgan");
 const path = require("path");
 const env = require("./config/env");
 const apiRoutes = require("./routes");
+const orderController = require("./controllers/order.controller");
 const mongoSanitizeMiddleware = require("./middlewares/sanitize.middleware");
 const { apiLimiter } = require("./middlewares/rateLimit.middleware");
 const { notFoundHandler, errorHandler } = require("./middlewares/error.middleware");
@@ -44,9 +45,16 @@ if (env.NODE_ENV !== "test") {
   app.use(morgan(env.NODE_ENV === "production" ? "combined" : "dev"));
 }
 
-// Body & Cookie Parsers
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+// Body & Cookie Parsers (preserve rawBody for webhook HMAC verification)
+const captureRawBody = (req, _res, buf) => {
+  if (buf && buf.length) {
+    req.rawBody = buf.toString("utf8");
+  }
+};
+app.use(express.json({ limit: "1mb", verify: captureRawBody }));
+app.use(
+  express.urlencoded({ extended: true, limit: "1mb", verify: captureRawBody })
+);
 app.use(cookieParser());
 
 // MongoDB NoSQL Query Injection Protection
@@ -54,6 +62,12 @@ app.use(mongoSanitizeMiddleware);
 
 // Static Upload Serving
 app.use("/uploads", express.static(path.resolve(__dirname, "../uploads")));
+
+// Rynpp Payment Gateway Callback Endpoints (application/x-www-form-urlencoded)
+app.post(
+  ["/webhook", "/webhook.php", "/api/webhook", "/api/webhook.php"],
+  orderController.rynppWebhook
+);
 
 // Rate Limiting & API v1 Routes
 app.use("/api/v1", apiLimiter, apiRoutes);

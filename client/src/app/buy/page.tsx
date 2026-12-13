@@ -295,6 +295,8 @@ export default function BuyPage() {
         gameName: order.gameName,
       }).unwrap();
 
+      const createdOrder = response.data;
+
       setLiveOrders((prev) => {
         const remaining = prev.filter((item) => item.uidKey !== order.uidKey);
         return [
@@ -302,6 +304,11 @@ export default function BuyPage() {
           ...remaining,
         ];
       });
+
+      if (createdOrder?._id) {
+        router.push(`/inr-payment?orderId=${encodeURIComponent(createdOrder._id)}`);
+        return;
+      }
 
       showToast(
         response.message ||

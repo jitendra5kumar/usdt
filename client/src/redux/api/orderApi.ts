@@ -14,6 +14,9 @@ export interface MarketOverview {
     samplePay: number;
     sampleReceive: number;
   };
+  withdrawal?: {
+    minWithdrawalAmountInr: number;
+  };
 }
 
 export const GAME_PLATFORMS = [
@@ -82,6 +85,8 @@ export interface BuyOrderRecord {
   percent: number;
   totalReturn: number;
   depositAddress?: string | null;
+  gatewayOrderId?: string | null;
+  paymentUrl?: string | null;
   utrOrTxHash?: string | null;
   status: "Confirming" | "Completed" | "Cancel";
   expiresAt?: string | null;
@@ -168,6 +173,35 @@ export const orderApi = apiSlice.injectEndpoints({
       invalidatesTags: ["BuyOrders", "Wallet", "Stats", "DailyBonus"],
     }),
 
+    getBuyOrderById: builder.query<ApiEnvelope<BuyOrderRecord>, string>({
+      query: (orderId) => `/orders/buy/${orderId}`,
+      providesTags: ["BuyOrders"],
+    }),
+
+    verifyBuyOrderGateway: builder.mutation<
+      ApiEnvelope<{
+        order: BuyOrderRecord;
+        gatewayStatus: string;
+        message: string;
+      }>,
+      string
+    >({
+      query: (orderId) => ({
+        url: `/orders/buy/${orderId}/verify-gateway`,
+        method: "POST",
+      }),
+      invalidatesTags: [
+        "BuyOrders",
+        "User",
+        "Wallet",
+        "Stats",
+        "Quota",
+        "NewbieBonus",
+        "DailyBonus",
+        "Team",
+      ],
+    }),
+
     cancelBuyOrder: builder.mutation<ApiEnvelope<BuyOrderRecord>, string>({
       query: (orderId) => ({
         url: `/orders/buy/${orderId}/cancel`,
@@ -203,8 +237,10 @@ export const {
   useGetMarketOverviewQuery,
   useGetPackagesQuery,
   useGetBuyOrdersQuery,
+  useGetBuyOrderByIdQuery,
   useBuyInrMutation,
   useBuyUsdtMutation,
+  useVerifyBuyOrderGatewayMutation,
   useCancelBuyOrderMutation,
   useConfirmBuyOrderMutation,
 } = orderApi;

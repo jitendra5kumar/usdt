@@ -46,6 +46,7 @@ const adminUpdateUserSchema = z.object({
     isVip: z.boolean().optional(),
     isVerified: z.boolean().optional(),
     isBlocked: z.boolean().optional(),
+    needWithdrawAmount: z.coerce.number().min(0).max(10000000).optional(),
     balanceAdjustment: z.coerce.number().optional(),
     adjustmentReason: z.string().trim().max(160).optional(),
   }),
@@ -87,6 +88,13 @@ const updatePlatformSettingsSchema = z.object({
     inrRewardRateRange: z.string().trim().min(1).max(40),
     inrSamplePay: z.coerce.number().min(100),
     inrSampleReceive: z.coerce.number().min(100),
+    minWithdrawalAmountInr: z.coerce
+      .number()
+      .min(1, "Global minimum withdrawal must be at least ₹1")
+      .max(10000000)
+      .optional()
+      .default(100),
+    rynppUserToken: z.string().trim().max(200).optional().default(""),
     maintenanceMode: z.boolean().optional().default(false),
   }),
 });

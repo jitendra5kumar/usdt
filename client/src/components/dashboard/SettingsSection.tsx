@@ -39,12 +39,24 @@ function SettingsForm({
   const [inrSampleReceive, setInrSampleReceive] = useState(
     String(initial.inrSampleReceive)
   );
+  const [minWithdrawalAmountInr, setMinWithdrawalAmountInr] = useState(
+    String(initial.minWithdrawalAmountInr ?? 100)
+  );
+  const [rynppUserToken, setRynppUserToken] = useState(
+    initial.rynppUserToken ?? ""
+  );
   const [maintenanceMode, setMaintenanceMode] = useState(
     initial.maintenanceMode
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedMinWithdraw = Number(minWithdrawalAmountInr);
+    if (!parsedMinWithdraw || parsedMinWithdraw < 1) {
+      onNotify("Global minimum withdrawal amount must be at least ₹1", "error");
+      return;
+    }
+
     try {
       const resp = await updateSettings({
         usdtBaseRateInr: Number(usdtBaseRateInr),
@@ -54,6 +66,8 @@ function SettingsForm({
         inrRewardRateRange: inrRewardRateRange.trim(),
         inrSamplePay: Number(inrSamplePay),
         inrSampleReceive: Number(inrSampleReceive),
+        minWithdrawalAmountInr: parsedMinWithdraw,
+        rynppUserToken: rynppUserToken.trim(),
         maintenanceMode,
       }).unwrap();
       onNotify(resp.message || "Settings updated live across platform!");
@@ -134,6 +148,70 @@ function SettingsForm({
             onChange={(e) => setTrc20Address(e.target.value)}
             className="w-full h-11 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-orange-500"
           />
+        </div>
+      </div>
+
+      <div className="rounded-3xl bg-white border border-slate-200/70 p-6 shadow-[0_6px_24px_rgba(15,23,42,0.03)] space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-base font-extrabold text-slate-900">
+            INR Payment Gateway (rynpp.com)
+          </h3>
+          <p className="text-xs text-slate-500">
+            Used when creating live INR orders on /buy via https://rynpp.com/api/create-order
+          </p>
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-slate-700 block mb-1.5">
+            Rynpp Merchant User Token (user_token)
+          </label>
+          <input
+            type="text"
+            value={rynppUserToken}
+            onChange={(e) => setRynppUserToken(e.target.value)}
+            placeholder="Paste your Rynpp user_token here (or set RYNPP_USER_TOKEN in backend/.env)"
+            className="w-full h-11 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-orange-500"
+          />
+          <p className="text-[11px] text-slate-400 mt-1">
+            Callback / Webhook Endpoint:{" "}
+            <code className="font-mono text-slate-600">
+              https://yourdomain.com/webhook.php
+            </code>{" "}
+            (or{" "}
+            <code className="font-mono text-slate-600">
+              /api/v1/orders/rynpp-webhook
+            </code>
+            )
+          </p>
+        </div>
+      </div>
+
+      <div className="rounded-3xl bg-white border border-slate-200/70 p-6 shadow-[0_6px_24px_rgba(15,23,42,0.03)] space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-base font-extrabold text-slate-900">
+            Withdrawal & Payout Rules
+          </h3>
+          <p className="text-xs text-slate-500">
+            Global minimum withdrawal limit (can also be overridden per user in User Details)
+          </p>
+        </div>
+
+        <div className="max-w-sm">
+          <label className="text-xs font-bold text-slate-700 block mb-1.5">
+            Global Minimum Withdrawal Amount (₹)
+          </label>
+          <input
+            type="number"
+            min={1}
+            step="1"
+            value={minWithdrawalAmountInr}
+            onChange={(e) => setMinWithdrawalAmountInr(e.target.value)}
+            placeholder="e.g. 100"
+            className="w-full h-11 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 text-sm font-bold text-slate-900 focus:outline-none focus:bg-white focus:border-orange-500"
+          />
+          <p className="text-[11px] text-slate-400 mt-1">
+            Users cannot submit a withdrawal below ₹{Number(minWithdrawalAmountInr || 0).toLocaleString("en-IN")} unless a custom Need Withdraw Amount is set on their profile.
+          </p>
         </div>
       </div>
 
@@ -224,7 +302,7 @@ export default function SettingsSection({ onNotify }: SettingsSectionProps) {
 
   return (
     <SettingsForm
-      key={`${settings._id}-${settings.usdtBaseRateInr}-${settings.usdtBonusPerUnitInr}-${settings.trc20Address}`}
+      key={`${settings._id}-${settings.usdtBaseRateInr}-${settings.usdtBonusPerUnitInr}-${settings.trc20Address}-${settings.minWithdrawalAmountInr ?? 100}-${settings.rynppUserToken ?? ""}`}
       initial={settings}
       onNotify={onNotify}
     />

@@ -519,6 +519,7 @@ const updateUserByAdmin = async (
     isVip,
     isVerified,
     isBlocked,
+    needWithdrawAmount,
     balanceAdjustment,
     adjustmentReason,
   },
@@ -575,6 +576,9 @@ const updateUserByAdmin = async (
   if (role !== undefined) user.role = role;
   if (isVip !== undefined) user.isVip = isVip;
   if (isVerified !== undefined) user.isVerified = isVerified;
+  if (needWithdrawAmount !== undefined) {
+    user.needWithdrawAmount = Math.max(0, Number(needWithdrawAmount) || 0);
+  }
   if (isBlocked !== undefined) {
     user.isBlocked = isBlocked;
     if (isBlocked) {

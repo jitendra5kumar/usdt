@@ -52,6 +52,17 @@ const platformSettingsSchema = new mongoose.Schema(
       default: 11000,
       min: 100,
     },
+    minWithdrawalAmountInr: {
+      type: Number,
+      required: true,
+      default: 100,
+      min: 1,
+    },
+    rynppUserToken: {
+      type: String,
+      trim: true,
+      default: () => env.RYNPP_USER_TOKEN || "",
+    },
     maintenanceMode: {
       type: Boolean,
       default: false,

@@ -16,6 +16,7 @@ import BottomNav from "@/components/BottomNav";
 import { useAppSelector } from "@/redux/hooks";
 import { useGetMeQuery } from "@/redux/api/authApi";
 import { useGetBanksQuery } from "@/redux/api/bankApi";
+import { useGetMarketOverviewQuery } from "@/redux/api/orderApi";
 import { useSubmitWithdrawalMutation } from "@/redux/api/withdrawalApi";
 import { extractErrorMessage } from "@/services/api";
 
@@ -24,6 +25,7 @@ export default function SellPage() {
   const { user, isAuthenticated } = useAppSelector((state) => state.auth);
 
   const { data: meRes } = useGetMeQuery(undefined, { skip: !isAuthenticated });
+  const { data: marketRes } = useGetMarketOverviewQuery();
   const { data: banksRes } = useGetBanksQuery(undefined, {
     skip: !isAuthenticated,
   });
@@ -34,6 +36,13 @@ export default function SellPage() {
     meRes?.data?.tcoinBalance ?? user?.tcoinBalance ?? 0;
   const availableBalance = availableBalanceNum.toFixed(2);
   const banks = banksRes?.data ?? [];
+
+  const globalMinWithdrawal =
+    marketRes?.data?.withdrawal?.minWithdrawalAmountInr ?? 100;
+  const userCustomMin =
+    meRes?.data?.user?.needWithdrawAmount ?? user?.needWithdrawAmount ?? 0;
+  const minRequiredWithdrawal =
+    userCustomMin > 0 ? userCustomMin : globalMinWithdrawal;
 
   const [userSelectedBankId, setSelectedBankId] = useState<string>("");
   const [withdrawalAmount, setWithdrawalAmount] = useState("");
@@ -55,6 +64,12 @@ export default function SellPage() {
 
     if (!withdrawalAmount || isNaN(numericVal) || numericVal <= 0) {
       showToast("Please enter a valid withdrawal amount");
+      return;
+    }
+    if (numericVal < minRequiredWithdrawal) {
+      showToast(
+        `Minimum withdrawal amount is ₹${minRequiredWithdrawal.toLocaleString("en-IN")}`
+      );
       return;
     }
     if (banks.length === 0) {
@@ -207,16 +222,22 @@ export default function SellPage() {
 
           {/* Withdrawal Amount (₹) */}
           <div className="space-y-2">
-            <label className="text-[13px] font-extrabold text-slate-800">
-              Withdrawal Amount (₹)
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[13px] font-extrabold text-slate-800">
+                Withdrawal Amount (₹)
+              </label>
+              <span className="px-2.5 py-0.5 rounded-lg bg-orange-50 border border-orange-200/70 text-[11px] font-extrabold text-orange-600">
+                Min: ₹{minRequiredWithdrawal.toLocaleString("en-IN")}
+              </span>
+            </div>
             <div className="relative flex items-center h-[52px] rounded-2xl bg-slate-50 border border-slate-200 px-4 focus-within:bg-white focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/10 transition-all">
               <span className="text-[18px] font-black text-orange-500 mr-2">₹</span>
               <input
                 type="number"
+                min={minRequiredWithdrawal}
                 value={withdrawalAmount}
                 onChange={(e) => setWithdrawalAmount(e.target.value)}
-                placeholder="Enter amount (e.g. 500)"
+                placeholder={`Min ₹${minRequiredWithdrawal.toLocaleString("en-IN")}`}
                 className="w-full bg-transparent text-[15.5px] font-bold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none"
               />
             </div>
@@ -230,9 +251,12 @@ export default function SellPage() {
             </div>
 
             <ol className="text-[12px] text-slate-600 font-medium leading-relaxed space-y-1.5 list-none">
-              <li>1. Your withdrawal enters the P2P Match Queue immediately.</li>
-              <li>2. Matched funds are sent directly to your linked Bank / UPI.</li>
-              <li>3. Verify bank clearance before confirming receipt.</li>
+              <li>
+                1. Minimum withdrawal amount is ₹
+                {minRequiredWithdrawal.toLocaleString("en-IN")}.
+              </li>
+              <li>2. Your withdrawal enters the P2P Match Queue immediately.</li>
+              <li>3. Matched funds are sent directly to your linked Bank / UPI.</li>
               <li>4. Withdrawals are processed 24/7 with zero fee.</li>
             </ol>
           </div>

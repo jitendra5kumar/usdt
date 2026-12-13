@@ -50,6 +50,7 @@ const deletePackage = asyncHandler(async (req, res) => {
 
 const createInrBuyOrder = asyncHandler(async (req, res) => {
   const paymentProofUrl = req.file ? `/uploads/proofs/${req.file.filename}` : null;
+  const clientOrigin = req.headers.origin || null;
   const order = await orderService.createInrBuyOrder({
     userId: req.user._id,
     packageId: req.body.packageId,
@@ -58,6 +59,7 @@ const createInrBuyOrder = asyncHandler(async (req, res) => {
     gameName: req.body.gameName,
     utrOrTxHash: req.body.utrOrTxHash,
     paymentProofUrl,
+    clientOrigin,
   });
 
   return sendSuccess(res, {
@@ -65,6 +67,48 @@ const createInrBuyOrder = asyncHandler(async (req, res) => {
     message: `Order ${order.orderNumber} for ₹${order.amount.toLocaleString("en-IN")} initiated!`,
     data: order,
   });
+});
+
+const getMyBuyOrderById = asyncHandler(async (req, res) => {
+  const order = await orderService.getUserBuyOrderById({
+    orderId: req.params.id,
+    userId: req.user._id,
+  });
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: "Order details fetched",
+    data: order,
+  });
+});
+
+const verifyMyBuyOrderGateway = asyncHandler(async (req, res) => {
+  const result = await orderService.verifyInrGatewayOrder({
+    orderId: req.params.id,
+    userId: req.user._id,
+  });
+
+  return sendSuccess(res, {
+    statusCode: 200,
+    message: result.message,
+    data: result,
+  });
+});
+
+const rynppWebhook = asyncHandler(async (req, res) => {
+  const incoming =
+    req.body && Object.keys(req.body).length > 0 ? req.body : req.query || {};
+  const result = await orderService.handleRynppWebhook(incoming, {
+    headers: req.headers || {},
+    query: req.query || {},
+    rawBody: req.rawBody || "",
+  });
+
+  if (result.responseType === "text") {
+    return res.status(200).type("text/plain").send(result.body);
+  }
+
+  return res.status(200).json(result.body);
 });
 
 const createUsdtBuyOrder = asyncHandler(async (req, res) => {
@@ -147,6 +191,9 @@ module.exports = {
   updatePackage,
   deletePackage,
   createInrBuyOrder,
+  getMyBuyOrderById,
+  verifyMyBuyOrderGateway,
+  rynppWebhook,
   createUsdtBuyOrder,
   getMyBuyOrders,
   cancelMyBuyOrder,

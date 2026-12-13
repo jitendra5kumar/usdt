@@ -17,6 +17,17 @@ const env = {
   USDT_BASE_RATE_INR: parseFloat(process.env.USDT_BASE_RATE_INR || "100"),
   USDT_BONUS_PER_UNIT_INR: parseFloat(process.env.USDT_BONUS_PER_UNIT_INR || "20"),
   SMS_API_KEY: process.env.SMS_API_KEY || "",
+  RYNPP_USER_TOKEN: (process.env.RYNPP_USER_TOKEN || "").trim(),
+  RYNPAY_CALLBACK_SECRET: (
+    process.env.RYNPAY_CALLBACK_SECRET ||
+    process.env.RYNPP_CALLBACK_SECRET ||
+    ""
+  ).trim(),
+  RYNPP_CREATE_ORDER_URL:
+    process.env.RYNPP_CREATE_ORDER_URL || "https://rynpp.com/api/create-order",
+  RYNPP_CHECK_STATUS_URL:
+    process.env.RYNPP_CHECK_STATUS_URL ||
+    "https://rynpp.com/api/check-order-status",
 };
 
 if (!env.JWT_SECRET || !env.JWT_REFRESH_SECRET) {

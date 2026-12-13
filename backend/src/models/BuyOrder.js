@@ -64,6 +64,33 @@ const buyOrderSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    gatewayOrderId: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
+    providerOrderId: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
+    paymentUrl: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    callbackSignature: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    payerUpiId: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     utrOrTxHash: {
       type: String,
       trim: true,

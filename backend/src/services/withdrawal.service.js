@@ -2,6 +2,7 @@ const Withdrawal = require("../models/Withdrawal");
 const BankAccount = require("../models/BankAccount");
 const User = require("../models/User");
 const QuotaTransaction = require("../models/QuotaTransaction");
+const PlatformSettings = require("../models/PlatformSettings");
 const AppError = require("../utils/AppError");
 const { generateOrderNumber } = require("../utils/generators");
 
@@ -18,6 +19,26 @@ const createWithdrawal = async (userId, { amount, bankAccountId }) => {
   const numericAmount = Number(Number(amount).toFixed(2));
   if (!numericAmount || numericAmount <= 0) {
     throw new AppError("Please enter a valid withdrawal amount", 400);
+  }
+
+  const [userRecord, settings] = await Promise.all([
+    User.findById(userId).select("needWithdrawAmount tcoinBalance"),
+    PlatformSettings.getSingleton(),
+  ]);
+
+  if (!userRecord) {
+    throw new AppError("User account not found", 404);
+  }
+
+  const globalMin = Number(settings.minWithdrawalAmountInr ?? 100);
+  const userNeedMin = Number(userRecord.needWithdrawAmount ?? 0);
+  const effectiveMinWithdrawal = userNeedMin > 0 ? userNeedMin : globalMin;
+
+  if (numericAmount < effectiveMinWithdrawal) {
+    throw new AppError(
+      `Minimum withdrawal amount is ₹${effectiveMinWithdrawal.toLocaleString("en-IN")}`,
+      400
+    );
   }
 
   let bankAccount;

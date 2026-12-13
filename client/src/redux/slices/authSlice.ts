@@ -15,6 +15,7 @@ export interface UserProfile {
   usdtBalance: number;
   totalEarnings: number;
   totalCommission: number;
+  needWithdrawAmount?: number;
   newbieBonusClaimed: boolean;
   starterTasks?: {
     setPin: boolean;

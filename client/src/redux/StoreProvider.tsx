@@ -10,6 +10,7 @@ import { clearCredentials, setInitialized } from "./slices/authSlice";
 
 const AUTH_PUBLIC_ROUTES = ["/signin", "/signup"];
 const ADMIN_ROUTES = ["/dashboard", "/admin"];
+const CALLBACK_PUBLIC_ROUTES = ["/payment-callback"];
 
 function AuthSessionManager({ children }: { children: React.ReactNode }) {
   const dispatch = useAppDispatch();
@@ -21,6 +22,9 @@ function AuthSessionManager({ children }: { children: React.ReactNode }) {
   const hasBootstrapped = useRef(false);
 
   const isAdminRoute = ADMIN_ROUTES.some(
+    (route) => pathname === route || pathname.startsWith(`${route}/`)
+  );
+  const isCallbackRoute = CALLBACK_PUBLIC_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
   const isAuthPage = AUTH_PUBLIC_ROUTES.some(
@@ -47,7 +51,7 @@ function AuthSessionManager({ children }: { children: React.ReactNode }) {
   }, [dispatch]);
 
   useEffect(() => {
-    if (!isInitialized || isAdminRoute) return;
+    if (!isInitialized || isAdminRoute || isCallbackRoute) return;
 
     // 1. Not logged in -> do not open home or user pages; redirect to login page (/signin)
     if (!isAuthenticated && !isAuthPage) {
@@ -64,13 +68,14 @@ function AuthSessionManager({ children }: { children: React.ReactNode }) {
     isAuthenticated,
     pathname,
     isAdminRoute,
+    isCallbackRoute,
     isAuthPage,
     isSwitchAccountFlow,
     router,
   ]);
 
-  // Admin routes manage their own AdminAuthGate
-  if (isAdminRoute) {
+  // Admin & gateway iframe callback routes manage their own rendering
+  if (isAdminRoute || isCallbackRoute) {
     return <>{children}</>;
   }
 

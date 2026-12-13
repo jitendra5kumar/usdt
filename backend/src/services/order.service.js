@@ -8,6 +8,21 @@ const PlatformSettings = require("../models/PlatformSettings");
 const env = require("../config/env");
 const AppError = require("../utils/AppError");
 const { generateOrderNumber } = require("../utils/generators");
+const {
+  createRynppOrder,
+  checkRynppOrderStatus,
+  createCallbackOrderSignature,
+  verifyCallbackSecret,
+} = require("../utils/rynppGateway");
+
+const resolveRynppUserToken = async () => {
+  // Prioritize RYNPP_USER_TOKEN from backend/.env directly
+  if (env.RYNPP_USER_TOKEN && env.RYNPP_USER_TOKEN.trim()) {
+    return env.RYNPP_USER_TOKEN.trim();
+  }
+  const settings = await PlatformSettings.getSingleton();
+  return (settings.rynppUserToken && settings.rynppUserToken.trim()) || "";
+};
 
 const getMarketOverview = async () => {
   const settings = await PlatformSettings.getSingleton();
@@ -29,6 +44,9 @@ const getMarketOverview = async () => {
       rewardRateRange: settings.inrRewardRateRange || "3.5%~10%",
       samplePay: settings.inrSamplePay ?? 10000,
       sampleReceive: settings.inrSampleReceive ?? 11000,
+    },
+    withdrawal: {
+      minWithdrawalAmountInr: settings.minWithdrawalAmountInr ?? 100,
     },
   };
 };
@@ -202,7 +220,24 @@ const createInrBuyOrder = async ({
   gameName,
   utrOrTxHash,
   paymentProofUrl,
+  clientOrigin,
 }) => {
+  const [buyer, userToken] = await Promise.all([
+    User.findById(userId).select("uid username mobileNumber"),
+    resolveRynppUserToken(),
+  ]);
+
+  if (!buyer) {
+    throw new AppError("User account not found", 404);
+  }
+
+  if (!userToken) {
+    throw new AppError(
+      "Payment gateway user_token is not configured. Please add Rynpp User Token in Admin Dashboard → Platform Settings (or RYNPP_USER_TOKEN in backend/.env).",
+      400
+    );
+  }
+
   let pkg = null;
   if (packageId && mongoose.Types.ObjectId.isValid(packageId)) {
     pkg = await OrderPackage.findOne({ _id: packageId, isActive: true });
@@ -228,10 +263,51 @@ const createInrBuyOrder = async ({
   const finalGameName = gameName || (pkg && pkg.gameName) || null;
   const validityMinutes = (pkg && pkg.expiryMinutes) || 15;
 
+  const orderMongoId = new mongoose.Types.ObjectId();
   const orderNumber = await createUniqueOrderNumber("ORD");
+  const gatewayOrderId = `${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
   const expiresAt = new Date(Date.now() + validityMinutes * 60 * 1000);
 
+  const baseClientUrl = (
+    clientOrigin ||
+    env.CLIENT_URL.split(",")[0] ||
+    "http://localhost:3000"
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const redirectUrl = `${baseClientUrl}/payment-callback?orderId=${orderMongoId.toString()}`;
+
+  let gatewayResponse;
+  try {
+    gatewayResponse = await createRynppOrder({
+      createOrderUrl: env.RYNPP_CREATE_ORDER_URL,
+      customerMobile: buyer.mobileNumber,
+      userToken,
+      callbackSecret: env.RYNPAY_CALLBACK_SECRET,
+      amount: finalAmount,
+      orderId: gatewayOrderId,
+      redirectUrl,
+      remark1: finalGameName || "Wallexo INR Order",
+      remark2: `${buyer.uid}-${orderNumber}`,
+    });
+  } catch (err) {
+    throw new AppError(
+      `Unable to reach payment gateway: ${err.message || "Network error"}`,
+      502
+    );
+  }
+
+  if (!gatewayResponse.success || !gatewayResponse.paymentUrl) {
+    throw new AppError(
+      gatewayResponse.message || "Payment gateway rejected create-order request",
+      502
+    );
+  }
+
+  const finalSentOrderId = gatewayResponse.sentOrderId || gatewayOrderId;
+
   const order = await BuyOrder.create({
+    _id: orderMongoId,
     user: userId,
     orderNumber,
     type: "INR",
@@ -243,6 +319,10 @@ const createInrBuyOrder = async ({
     income: finalIncome,
     percent: finalPercent,
     totalReturn: finalTotalReturn,
+    gatewayOrderId: finalSentOrderId,
+    providerOrderId: gatewayResponse.orderId || finalSentOrderId,
+    paymentUrl: gatewayResponse.paymentUrl,
+    callbackSignature: gatewayResponse.callbackSignature || null,
     utrOrTxHash: utrOrTxHash || null,
     paymentProofUrl: paymentProofUrl || null,
     status: "Confirming",
@@ -250,6 +330,198 @@ const createInrBuyOrder = async ({
   });
 
   return order;
+};
+
+const getUserBuyOrderById = async ({ orderId, userId }) => {
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new AppError("Invalid order ID", 400);
+  }
+  const order = await BuyOrder.findOne({ _id: orderId, user: userId });
+  if (!order) {
+    throw new AppError("Order not found", 404);
+  }
+  return order;
+};
+
+const verifyInrGatewayOrder = async ({ orderId, userId = null }) => {
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new AppError("Invalid order ID", 400);
+  }
+
+  const filter = userId ? { _id: orderId, user: userId } : { _id: orderId };
+  const order = await BuyOrder.findOne(filter);
+  if (!order) {
+    throw new AppError("Order not found", 404);
+  }
+
+  if (order.status !== "Confirming") {
+    return {
+      order,
+      gatewayStatus: order.status === "Completed" ? "COMPLETED" : "CANCELLED",
+      message: `Order is already ${order.status}`,
+    };
+  }
+
+  const userToken = await resolveRynppUserToken();
+  if (!userToken || !order.gatewayOrderId) {
+    return {
+      order,
+      gatewayStatus: "PENDING",
+      message: "Awaiting payment confirmation",
+    };
+  }
+
+  try {
+    const statusRes = await checkRynppOrderStatus({
+      statusUrl: env.RYNPP_CHECK_STATUS_URL,
+      userToken,
+      orderId: order.gatewayOrderId,
+    });
+
+    if (statusRes.txnStatus === "COMPLETED") {
+      if (statusRes.utr && !order.utrOrTxHash) {
+        order.utrOrTxHash = statusRes.utr;
+        await order.save();
+      }
+      try {
+        const settled = await settleOrderInternal(order._id);
+        return {
+          order: settled,
+          gatewayStatus: "COMPLETED",
+          message: "Payment verified & credited to your wallet!",
+        };
+      } catch {
+        const refreshed = await BuyOrder.findById(order._id);
+        return {
+          order: refreshed || order,
+          gatewayStatus: "COMPLETED",
+          message: "Order already settled",
+        };
+      }
+    }
+
+    return {
+      order,
+      gatewayStatus: statusRes.txnStatus,
+      message: statusRes.message || "Payment is still confirming",
+    };
+  } catch {
+    return {
+      order,
+      gatewayStatus: "PENDING",
+      message: "Unable to verify gateway status right now",
+    };
+  }
+};
+
+const handleRynppWebhook = async (
+  payload = {},
+  { headers = {}, query = {}, rawBody = "" } = {}
+) => {
+  const incomingOrderId =
+    payload.order_id ||
+    payload.orderId ||
+    (payload.result && payload.result.orderId) ||
+    (payload.data && payload.data.orderId);
+
+  if (!incomingOrderId) {
+    return { responseType: "text", body: "ok1" };
+  }
+
+  const cleanOrderId = String(incomingOrderId).trim();
+  const order = await BuyOrder.findOne({
+    $or: [
+      { gatewayOrderId: cleanOrderId },
+      { providerOrderId: cleanOrderId },
+      { orderNumber: cleanOrderId },
+    ],
+  });
+
+  if (!order) {
+    return { responseType: "text", body: "ok1" };
+  }
+
+  // Verify callback authenticity using RYNPAY_CALLBACK_SECRET from backend/.env
+  const sigCheck = verifyCallbackSecret({
+    secret: env.RYNPAY_CALLBACK_SECRET,
+    headers,
+    query,
+    payload,
+    rawBody,
+    expectedOrderSignature: order.callbackSignature || "",
+  });
+
+  if (!sigCheck.valid) {
+    return { responseType: "text", body: "ok1" };
+  }
+
+  const rawStatus = String(payload.status || "")
+    .trim()
+    .toUpperCase();
+  const utr = payload.utr ? String(payload.utr).trim() : null;
+  const upiid = payload.upiid ? String(payload.upiid).trim() : null;
+  const paidAmount =
+    payload.amount !== undefined && payload.amount !== ""
+      ? Number(payload.amount)
+      : null;
+
+  if (rawStatus === "SUCCESS") {
+    // Ensure paid amount (when provided) matches the order amount
+    if (
+      paidAmount !== null &&
+      !Number.isNaN(paidAmount) &&
+      Math.round(paidAmount) !== Math.round(order.amount)
+    ) {
+      return { responseType: "text", body: "ok1" };
+    }
+
+    if (utr || upiid) {
+      if (utr) order.utrOrTxHash = utr;
+      if (upiid) order.payerUpiId = upiid;
+      await order.save();
+    }
+
+    if (order.status === "Confirming") {
+      try {
+        await settleOrderInternal(order._id);
+      } catch {
+        // Already settled concurrently — idempotent success
+      }
+    }
+
+    return {
+      responseType: "json",
+      body: {
+        status: true,
+        message: "Order processed successfully",
+      },
+    };
+  }
+
+  if (
+    rawStatus === "FAILED" ||
+    rawStatus === "FAILURE" ||
+    rawStatus === "CANCELLED"
+  ) {
+    if (order.status === "Confirming") {
+      order.status = "Cancel";
+      order.cancelledAt = new Date();
+      if (utr && !order.utrOrTxHash) order.utrOrTxHash = utr;
+      if (upiid && !order.payerUpiId) order.payerUpiId = upiid;
+      await order.save();
+    }
+
+    return {
+      responseType: "json",
+      body: {
+        status: false,
+        message: "Transaction failed",
+      },
+    };
+  }
+
+  // Status is not SUCCESS (e.g. PENDING) -> respond with plain text "ok1" per Rynpp spec
+  return { responseType: "text", body: "ok1" };
 };
 
 const createUsdtBuyOrder = async ({ userId, usdtAmount, utrOrTxHash, paymentProofUrl }) => {
@@ -386,6 +658,9 @@ module.exports = {
   updatePackage,
   deletePackage,
   createInrBuyOrder,
+  getUserBuyOrderById,
+  verifyInrGatewayOrder,
+  handleRynppWebhook,
   createUsdtBuyOrder,
   listUserBuyOrders,
   cancelUserBuyOrder,

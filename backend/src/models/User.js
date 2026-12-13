@@ -98,6 +98,11 @@ const userSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    needWithdrawAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     newbieBonusClaimed: {
       type: Boolean,
       default: false,

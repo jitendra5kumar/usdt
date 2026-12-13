@@ -41,6 +41,7 @@ import { useAppSelector } from "@/redux/hooks";
 import AdminAuthGate from "@/components/dashboard/AdminAuthGate";
 import PaginationBar from "@/components/dashboard/PaginationBar";
 import {
+  useGetAdminSettingsQuery,
   useGetAdminUserDetailQuery,
   useUpdateAdminUserMutation,
   useDeleteAdminUserMutation,
@@ -104,12 +105,14 @@ function formatDateTime(iso?: string | null) {
 interface UserDetailsEditCardProps {
   user: AdminUserFullDetail["user"];
   isSelf: boolean;
+  globalMinWithdrawal: number;
   onToast: (text: string, type?: "success" | "error") => void;
 }
 
 function UserDetailsEditCard({
   user,
   isSelf,
+  globalMinWithdrawal,
   onToast,
 }: UserDetailsEditCardProps) {
   const [username, setUsername] = useState(user.username);
@@ -118,6 +121,11 @@ function UserDetailsEditCard({
   const [isVip, setIsVip] = useState(Boolean(user.isVip));
   const [isVerified, setIsVerified] = useState(Boolean(user.isVerified));
   const [isBlocked, setIsBlocked] = useState(Boolean(user.isBlocked));
+  const [needWithdrawAmount, setNeedWithdrawAmount] = useState(
+    user.needWithdrawAmount && user.needWithdrawAmount > 0
+      ? String(user.needWithdrawAmount)
+      : ""
+  );
   const [newPassword, setNewPassword] = useState("");
   const [adjMode, setAdjMode] = useState<"none" | "credit" | "debit">("none");
   const [adjAmount, setAdjAmount] = useState("");
@@ -151,6 +159,13 @@ function UserDetailsEditCard({
       balanceAdjustment = adjMode === "credit" ? parsed : -parsed;
     }
 
+    const parsedNeedWithdraw =
+      needWithdrawAmount.trim() === "" ? 0 : Number(needWithdrawAmount);
+    if (Number.isNaN(parsedNeedWithdraw) || parsedNeedWithdraw < 0) {
+      onToast("Enter a valid Need Withdraw Amount (0 or greater)", "error");
+      return;
+    }
+
     try {
       await updateUser({
         id: user._id,
@@ -160,6 +175,7 @@ function UserDetailsEditCard({
         isVip,
         isVerified,
         isBlocked,
+        needWithdrawAmount: parsedNeedWithdraw,
         ...(newPassword.trim() ? { newPassword: newPassword.trim() } : {}),
         ...(balanceAdjustment !== undefined
           ? {
@@ -208,8 +224,8 @@ function UserDetailsEditCard({
       </div>
 
       <div className="p-6 space-y-6">
-        {/* Basic Identity Fields */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* Basic Identity & Withdrawal Threshold Fields */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700">Username</label>
             <input
@@ -238,6 +254,25 @@ function UserDetailsEditCard({
                 className="w-full h-11 rounded-2xl bg-slate-50 border border-slate-200 pl-10 pr-3.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-orange-500 focus:outline-none transition-colors"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+              <Wallet className="w-3.5 h-3.5 text-orange-500" />
+              <span>Need Withdraw Amount (₹)</span>
+            </label>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              value={needWithdrawAmount}
+              onChange={(e) => setNeedWithdrawAmount(e.target.value)}
+              placeholder={`Global min ₹${globalMinWithdrawal}`}
+              className="w-full h-11 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-orange-500 focus:outline-none transition-colors"
+            />
+            <p className="text-[10.5px] text-slate-400 font-medium">
+              Leave empty/0 to use global min (₹{globalMinWithdrawal.toLocaleString("en-IN")})
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -734,6 +769,11 @@ function UserDetailInner() {
     skip: !isAdminSession || !userId,
   });
 
+  const { data: settingsRes } = useGetAdminSettingsQuery(undefined, {
+    skip: !isAdminSession,
+  });
+  const globalMinWithdrawal = settingsRes?.data?.minWithdrawalAmountInr ?? 100;
+
   const [updateUser, { isLoading: isTogglingStatus }] =
     useUpdateAdminUserMutation();
   const [deleteUser, { isLoading: isDeletingUser }] =
@@ -1172,8 +1212,17 @@ function UserDetailInner() {
                   <p className="text-xl font-black text-slate-900">
                     ₹{formatInr(targetUser.tcoinBalance)}
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Withdrawable INR balance
+                  <p className="text-[11px] text-slate-500 mt-0.5 font-semibold">
+                    Need Withdraw: ₹
+                    {(targetUser.needWithdrawAmount &&
+                    targetUser.needWithdrawAmount > 0
+                      ? targetUser.needWithdrawAmount
+                      : globalMinWithdrawal
+                    ).toLocaleString("en-IN")}{" "}
+                    {targetUser.needWithdrawAmount &&
+                    targetUser.needWithdrawAmount > 0
+                      ? "(Custom)"
+                      : "(Global)"}
                   </p>
                 </div>
 
@@ -1270,9 +1319,10 @@ function UserDetailInner() {
             {(activeTab === "all" || activeTab === "details") && (
               <div className="space-y-6">
                 <UserDetailsEditCard
-                  key={`${targetUser._id}-${targetUser.username}-${targetUser.mobileNumber}-${targetUser.role}-${Boolean(targetUser.isVip)}-${Boolean(targetUser.isVerified)}-${Boolean(targetUser.isBlocked)}`}
+                  key={`${targetUser._id}-${targetUser.username}-${targetUser.mobileNumber}-${targetUser.role}-${Boolean(targetUser.isVip)}-${Boolean(targetUser.isVerified)}-${Boolean(targetUser.isBlocked)}-${targetUser.needWithdrawAmount ?? 0}-${globalMinWithdrawal}`}
                   user={targetUser}
                   isSelf={isSelf}
+                  globalMinWithdrawal={globalMinWithdrawal}
                   onToast={showToast}
                 />
 
