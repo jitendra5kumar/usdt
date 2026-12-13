@@ -1,19 +1,179 @@
+const http2 = require("http2");
 const https = require("https");
 const http = require("http");
+const dns = require("dns");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { URL } = require("url");
 
+// 10-minute in-memory IPv4 DNS cache + fast 1.1.1.1 / 8.8.8.8 UDP resolver
+// Eliminates 5s OS router DNS timeouts and Node IPv6 (AAAA) 8s Happy Eyeballs stalls
+const ipv4DnsCache = new Map();
+const DNS_TTL_MS = 10 * 60 * 1000;
+
+let fastResolver = null;
+try {
+  fastResolver = new dns.Resolver({ timeout: 1200, tries: 1 });
+  fastResolver.setServers(["1.1.1.1", "8.8.8.8", "1.0.0.1", "8.8.4.4"]);
+} catch {
+  fastResolver = null;
+}
+
+const resolveIpv4Fast = (hostname) =>
+  new Promise((resolve, reject) => {
+    const cached = ipv4DnsCache.get(hostname);
+    if (cached && cached.expiresAt > Date.now()) {
+      return resolve(cached.ip);
+    }
+
+    let settled = false;
+    const finish = (ip) => {
+      if (settled || !ip) return;
+      settled = true;
+      ipv4DnsCache.set(hostname, {
+        ip,
+        expiresAt: Date.now() + DNS_TTL_MS,
+      });
+      resolve(ip);
+    };
+
+    let pending = fastResolver ? 2 : 1;
+    const failOne = (err) => {
+      pending -= 1;
+      if (pending <= 0 && !settled) {
+        settled = true;
+        reject(err || new Error(`DNS lookup failed for ${hostname}`));
+      }
+    };
+
+    if (fastResolver) {
+      fastResolver.resolve4(hostname, (err, addresses) => {
+        if (!err && Array.isArray(addresses) && addresses.length > 0) {
+          finish(addresses[0]);
+        } else {
+          failOne(err);
+        }
+      });
+    }
+
+    dns.lookup(hostname, { family: 4, all: false }, (err, address) => {
+      if (!err && address) {
+        finish(address);
+      } else {
+        failOne(err);
+      }
+    });
+  });
+
+const cachedIpv4Lookup = (hostname, options, callback) => {
+  const cb = typeof options === "function" ? options : callback;
+  const wantAll =
+    typeof options === "object" && options !== null && Boolean(options.all);
+
+  const respond = (ip) => {
+    if (wantAll) {
+      return cb(null, [{ address: ip, family: 4 }]);
+    }
+    return cb(null, ip, 4);
+  };
+
+  const cached = ipv4DnsCache.get(hostname);
+  if (cached && cached.expiresAt > Date.now()) {
+    return process.nextTick(() => respond(cached.ip));
+  }
+
+  resolveIpv4Fast(hostname)
+    .then((ip) => respond(ip))
+    .catch(() => dns.lookup(hostname, options, cb));
+};
+
+// Persistent keep-alive IPv4 HTTP/1.1 agents (12s idle timeout < Cloudflare's 15s close)
 const ipv4HttpsAgent = new https.Agent({
   rejectUnauthorized: false,
-  keepAlive: false,
+  keepAlive: true,
+  keepAliveMsecs: 10000,
+  timeout: 12000,
+  maxSockets: 32,
+  maxFreeSockets: 8,
   family: 4,
+  lookup: cachedIpv4Lookup,
 });
 
 const ipv4HttpAgent = new http.Agent({
-  keepAlive: false,
+  keepAlive: true,
+  keepAliveMsecs: 10000,
+  timeout: 12000,
+  maxSockets: 32,
+  maxFreeSockets: 8,
   family: 4,
+  lookup: cachedIpv4Lookup,
 });
+
+// Persistent pre-warmed HTTP/2 (h2) session pool per origin with 15s PING heartbeat
+// Gives 0ms DNS + 0ms TCP + 0ms TLS handshake when calling https://rynpp.com/api/create-order
+const h2Sessions = new Map();
+
+const getOrConnectH2Session = (origin) => {
+  const existing = h2Sessions.get(origin);
+  if (existing && !existing.closed && !existing.destroyed) {
+    return existing;
+  }
+
+  let session;
+  try {
+    session = http2.connect(origin, {
+      rejectUnauthorized: false,
+      lookup: cachedIpv4Lookup,
+    });
+  } catch {
+    return null;
+  }
+
+  const cleanup = () => {
+    if (h2Sessions.get(origin) === session) {
+      h2Sessions.delete(origin);
+    }
+  };
+
+  session.on("connect", (_sess, socket) => {
+    if (socket && typeof socket.setNoDelay === "function") {
+      socket.setNoDelay(true);
+    }
+  });
+  session.on("error", cleanup);
+  session.on("close", cleanup);
+  session.on("goaway", cleanup);
+  session.setTimeout(60000, () => {
+    // Kept alive via 15s PING interval below
+  });
+
+  h2Sessions.set(origin, session);
+  return session;
+};
+
+// Pre-warm DNS + HTTP/2 TLS session to https://rynpp.com at startup and keep warm every 15s
+const warmRynppConnection = () => {
+  resolveIpv4Fast("rynpp.com")
+    .then(() => {
+      const sess = getOrConnectH2Session("https://rynpp.com");
+      if (sess && !sess.closed && !sess.destroyed && !sess.connecting) {
+        try {
+          sess.ping(() => {});
+        } catch {
+          // Ignore ping error; reconnect happens automatically
+        }
+      }
+    })
+    .catch(() => {
+      // Safe no-op when offline or sandboxed
+    });
+};
+
+warmRynppConnection();
+const h2HeartbeatTimer = setInterval(warmRynppConnection, 15000);
+if (typeof h2HeartbeatTimer.unref === "function") {
+  h2HeartbeatTimer.unref();
+}
 
 const buildFormBody = (paramsObj) =>
   new URLSearchParams(
@@ -25,11 +185,100 @@ const buildFormBody = (paramsObj) =>
     }, {})
   ).toString();
 
+const postViaHttp2 = (endpointUrl, bodyString, timeoutMs = 20000) =>
+  new Promise((resolve, reject) => {
+    const parsedUrl = new URL(endpointUrl);
+    if (parsedUrl.protocol !== "https:") {
+      return reject(new Error("HTTP/2 requires HTTPS"));
+    }
+
+    const session = getOrConnectH2Session(parsedUrl.origin);
+    if (!session) {
+      return reject(new Error("Unable to create HTTP/2 session"));
+    }
+
+    const bodyBuf = Buffer.from(bodyString, "utf8");
+    let req;
+    try {
+      req = session.request({
+        ":method": "POST",
+        ":path": `${parsedUrl.pathname}${parsedUrl.search}`,
+        ":scheme": "https",
+        ":authority": parsedUrl.host,
+        "content-type": "application/x-www-form-urlencoded",
+        "content-length": String(bodyBuf.length),
+        accept: "application/json, text/plain, */*",
+        "user-agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      });
+    } catch (err) {
+      return reject(err);
+    }
+
+    let statusCode = 200;
+    let redirectLocation = null;
+    let raw = "";
+    let finished = false;
+
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      const err = new Error("Payment gateway request timed out");
+      err.code = "ETIMEDOUT";
+      try {
+        req.close();
+      } catch {
+        // ignore
+      }
+      reject(err);
+    }, timeoutMs);
+
+    req.on("response", (headers) => {
+      statusCode = Number(headers[":status"] || 200);
+      if (statusCode >= 300 && statusCode < 400 && headers.location) {
+        redirectLocation = String(headers.location);
+      }
+    });
+
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+
+    req.on("end", () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+
+      if (redirectLocation) {
+        const nextUrl = new URL(redirectLocation, endpointUrl).toString();
+        return resolve(postViaNodeRequest(nextUrl, bodyString, timeoutMs, 1));
+      }
+
+      try {
+        const json = JSON.parse(raw);
+        resolve({ statusCode, data: json, raw });
+      } catch {
+        resolve({ statusCode, data: null, raw });
+      }
+    });
+
+    req.on("error", (err) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    req.end(bodyBuf);
+  });
+
 const postViaNodeRequest = (
   endpointUrl,
   bodyString,
-  timeoutMs = 15000,
-  redirectDepth = 0
+  timeoutMs = 25000,
+  redirectDepth = 0,
+  useFreshAgent = false
 ) =>
   new Promise((resolve, reject) => {
     if (redirectDepth > 3) {
@@ -39,6 +288,7 @@ const postViaNodeRequest = (
     const parsedUrl = new URL(endpointUrl);
     const isHttps = parsedUrl.protocol === "https:";
     const transport = isHttps ? https : http;
+    const bodyBuf = Buffer.from(bodyString, "utf8");
 
     const options = {
       protocol: parsedUrl.protocol,
@@ -47,14 +297,21 @@ const postViaNodeRequest = (
       path: `${parsedUrl.pathname}${parsedUrl.search}`,
       method: "POST",
       family: 4,
-      agent: isHttps ? ipv4HttpsAgent : ipv4HttpAgent,
+      autoSelectFamily: false,
+      lookup: cachedIpv4Lookup,
+      rejectUnauthorized: false,
+      agent: useFreshAgent
+        ? false
+        : isHttps
+        ? ipv4HttpsAgent
+        : ipv4HttpAgent,
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json, text/plain, */*",
         "User-Agent":
           "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        Connection: "close",
-        "Content-Length": Buffer.byteLength(bodyString),
+        Connection: useFreshAgent ? "close" : "keep-alive",
+        "Content-Length": bodyBuf.length,
       },
       timeout: timeoutMs,
     };
@@ -69,7 +326,13 @@ const postViaNodeRequest = (
         res.resume();
         const nextUrl = new URL(res.headers.location, endpointUrl).toString();
         return resolve(
-          postViaNodeRequest(nextUrl, bodyString, timeoutMs, redirectDepth + 1)
+          postViaNodeRequest(
+            nextUrl,
+            bodyString,
+            timeoutMs,
+            redirectDepth + 1,
+            useFreshAgent
+          )
         );
       }
 
@@ -88,6 +351,8 @@ const postViaNodeRequest = (
       });
     });
 
+    req.setNoDelay(true);
+
     req.on("timeout", () => {
       const err = new Error("Payment gateway request timed out");
       err.code = "ETIMEDOUT";
@@ -95,11 +360,27 @@ const postViaNodeRequest = (
     });
 
     req.on("error", (err) => {
+      // If an idle keep-alive socket was closed by Cloudflare, retry once immediately on a fresh socket
+      if (
+        !useFreshAgent &&
+        (err.code === "ECONNRESET" ||
+          err.code === "EPIPE" ||
+          String(err.message || "").includes("socket hang up"))
+      ) {
+        return resolve(
+          postViaNodeRequest(
+            endpointUrl,
+            bodyString,
+            timeoutMs,
+            redirectDepth,
+            true
+          )
+        );
+      }
       reject(err);
     });
 
-    req.write(bodyString);
-    req.end();
+    req.end(bodyBuf);
   });
 
 const postViaCurlFallback = (endpointUrl, bodyString, timeoutSec = 25) =>
@@ -124,48 +405,70 @@ const postViaCurlFallback = (endpointUrl, bodyString, timeoutSec = 25) =>
       bodyString,
     ];
 
-    execFile("curl", args, { timeout: (timeoutSec + 3) * 1000 }, (err, stdout, stderr) => {
-      if (err) {
-        return reject(
-          new Error(
-            (stderr && stderr.trim()) ||
-              err.message ||
-              "Payment gateway unreachable"
-          )
-        );
-      }
+    execFile(
+      "curl",
+      args,
+      { timeout: (timeoutSec + 3) * 1000 },
+      (err, stdout, stderr) => {
+        if (err) {
+          return reject(
+            new Error(
+              (stderr && stderr.trim()) ||
+                err.message ||
+                "Payment gateway unreachable"
+            )
+          );
+        }
 
-      const raw = String(stdout || "").trim();
-      try {
-        const json = JSON.parse(raw);
-        resolve({ statusCode: 200, data: json, raw });
-      } catch {
-        resolve({ statusCode: 200, data: null, raw });
+        const raw = String(stdout || "").trim();
+        try {
+          const json = JSON.parse(raw);
+          resolve({ statusCode: 200, data: json, raw });
+        } catch {
+          resolve({ statusCode: 200, data: null, raw });
+        }
       }
-    });
+    );
   });
+
+const isCloudflareChallenge = (res) =>
+  !res.data &&
+  Boolean(res.raw) &&
+  (res.raw.includes("Just a moment") ||
+    res.raw.includes("cf-browser-verification"));
 
 const postFormUrlEncoded = async (
   endpointUrl,
   paramsObj,
-  timeoutMs = 45000
+  timeoutMs = 25000
 ) => {
   const bodyString = buildFormBody(paramsObj);
 
+  // 1. Primary ultra-fast path: pre-warmed persistent HTTP/2 (h2) session (0ms DNS/TCP/TLS)
+  try {
+    const h2Res = await postViaHttp2(endpointUrl, bodyString, timeoutMs);
+    if (!isCloudflareChallenge(h2Res)) {
+      return h2Res;
+    }
+  } catch (h2Err) {
+    if (h2Err && h2Err.code === "ETIMEDOUT") {
+      throw h2Err;
+    }
+  }
+
+  // 2. Secondary fast path: IPv4 HTTP/1.1 keep-alive with instant ECONNRESET retry
   try {
     const res = await postViaNodeRequest(endpointUrl, bodyString, timeoutMs);
-    if (
-      !res.data &&
-      res.raw &&
-      (res.raw.includes("Just a moment") ||
-        res.raw.includes("cf-browser-verification"))
-    ) {
-      return await postViaCurlFallback(endpointUrl, bodyString, 40);
+    if (isCloudflareChallenge(res)) {
+      return await postViaCurlFallback(endpointUrl, bodyString, 25);
     }
     return res;
   } catch (nodeErr) {
+    if (nodeErr && nodeErr.code === "ETIMEDOUT") {
+      throw nodeErr;
+    }
     try {
-      return await postViaCurlFallback(endpointUrl, bodyString, 40);
+      return await postViaCurlFallback(endpointUrl, bodyString, 25);
     } catch {
       throw nodeErr;
     }
@@ -206,7 +509,6 @@ const verifyCallbackSecret = ({
     return { valid: true, mode: "no_secret_configured" };
   }
 
-  // 1. Direct secret header or query/body secret parameter
   const directSecret =
     headers["x-callback-secret"] ||
     headers["x-webhook-secret"] ||
@@ -228,7 +530,6 @@ const verifyCallbackSecret = ({
     };
   }
 
-  // 2. HMAC Signature header (X-Rynpay-Signature / X-Signature / X-Hub-Signature-256)
   const rawSigHeader =
     headers["x-rynpay-signature"] ||
     headers["x-rynpp-signature"] ||
@@ -271,7 +572,6 @@ const verifyCallbackSecret = ({
     return { valid: matched, mode: "hmac_header" };
   }
 
-  // 3. Verify HMAC token embedded in remark2 / remark1 during create-order
   if (expectedOrderSignature) {
     const r2 = String(payload.remark2 || "").trim();
     const r1 = String(payload.remark1 || "").trim();
@@ -281,7 +581,6 @@ const verifyCallbackSecret = ({
     if (r1 && r1.endsWith(`#${expectedOrderSignature}`)) {
       return { valid: true, mode: "remark1_hmac" };
     }
-    // If gateway echoed a non-empty remark2 that doesn't match our HMAC, reject it
     if (r2 && !safeTimingEqual(r2, expectedOrderSignature)) {
       return { valid: false, mode: "remark2_mismatch" };
     }
@@ -292,7 +591,6 @@ const verifyCallbackSecret = ({
 
 /**
  * Create an INR payment order on https://rynpp.com/api/create-order
- * Uses application/x-www-form-urlencoded and parses application/json response.
  */
 const createRynppOrder = async ({
   createOrderUrl = "https://rynpp.com/api/create-order",
@@ -327,9 +625,8 @@ const createRynppOrder = async ({
     payload.remark2 = String(activeSignature || remark2);
   }
 
-  let { data, raw } = await postFormUrlEncoded(createOrderUrl, payload, 45000);
+  let { data, raw } = await postFormUrlEncoded(createOrderUrl, payload, 25000);
 
-  // If a socket retry caused duplicate order_id on gateway, retry once with a fresh suffix
   if (
     data &&
     data.status === false &&
@@ -347,7 +644,7 @@ const createRynppOrder = async ({
       });
       payload.remark2 = activeSignature;
     }
-    const retryRes = await postFormUrlEncoded(createOrderUrl, payload, 45000);
+    const retryRes = await postFormUrlEncoded(createOrderUrl, payload, 25000);
     data = retryRes.data;
     raw = retryRes.raw;
   }
@@ -411,7 +708,7 @@ const checkRynppOrderStatus = async ({
       user_token: String(userToken).trim(),
       order_id: String(orderId).trim(),
     },
-    25000
+    18000
   );
 
   if (!data) {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   Headphones,
@@ -49,7 +50,6 @@ export default function HomePage() {
   const featuredArticle = articlesRes?.data?.[0];
 
   const displayName = user?.username || "WX8261387";
-  const avatarText = displayName.slice(0, 2).toUpperCase();
   const bonusClaimed = Boolean(user?.newbieBonusClaimed);
 
   const showToast = (text: string) => {
@@ -115,13 +115,16 @@ export default function HomePage() {
 
       {/* Top Clean White Header */}
       <div className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-100 px-4 py-3.5 flex items-center justify-between">
-        {/* User Profile */}
+        {/* Brand Logo & User Profile */}
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#ff7a18] to-[#ea580c] p-[2px] shadow-sm">
-            <div className="w-full h-full rounded-[14px] bg-orange-50 flex items-center justify-center font-black text-orange-600 text-[15px]">
-              {avatarText}
-            </div>
-          </div>
+          <Image
+            src="/logo.jpg"
+            alt="YayaPay Logo"
+            width={44}
+            height={44}
+            priority
+            className="w-11 h-11 rounded-2xl object-cover shadow-sm ring-1 ring-slate-200/80 shrink-0"
+          />
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5">
               <span className="text-[11.5px] text-slate-500 font-medium">

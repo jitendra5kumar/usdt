@@ -4,6 +4,36 @@ const env = require("../config/env");
 const AppError = require("../utils/AppError");
 const asyncHandler = require("../utils/asyncHandler");
 
+// 10-second in-memory user auth cache to eliminate ~300ms MongoDB Atlas round-trip on every API request
+const userAuthCache = new Map();
+const USER_AUTH_TTL_MS = 10 * 1000;
+
+const getCachedAuthUser = async (userId) => {
+  const key = String(userId);
+  const hit = userAuthCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.user;
+  }
+  const user = await User.findById(userId);
+  if (user) {
+    userAuthCache.set(key, {
+      user,
+      expiresAt: Date.now() + USER_AUTH_TTL_MS,
+    });
+  } else {
+    userAuthCache.delete(key);
+  }
+  return user;
+};
+
+const invalidateUserAuthCache = (userId) => {
+  if (!userId) {
+    userAuthCache.clear();
+    return;
+  }
+  userAuthCache.delete(String(userId));
+};
+
 const extractToken = (req) => {
   if (req.cookies && req.cookies.accessToken) {
     return req.cookies.accessToken;
@@ -32,7 +62,7 @@ const protect = asyncHandler(async (req, _res, next) => {
     throw new AppError("Invalid authentication token", 401);
   }
 
-  const user = await User.findById(decoded.sub);
+  const user = await getCachedAuthUser(decoded.sub);
   if (!user) {
     throw new AppError("User belonging to this token no longer exists", 401);
   }
@@ -53,7 +83,7 @@ const optionalProtect = asyncHandler(async (req, _res, next) => {
 
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET);
-    const user = await User.findById(decoded.sub);
+    const user = await getCachedAuthUser(decoded.sub);
     if (user) {
       req.user = user;
     }
@@ -74,4 +104,9 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { protect, optionalProtect, authorize };
+module.exports = {
+  protect,
+  optionalProtect,
+  authorize,
+  invalidateUserAuthCache,
+};

@@ -53,6 +53,7 @@ const createInrBuyOrder = asyncHandler(async (req, res) => {
   const clientOrigin = req.headers.origin || null;
   const order = await orderService.createInrBuyOrder({
     userId: req.user._id,
+    buyerUser: req.user,
     packageId: req.body.packageId,
     amount: req.body.amount,
     percent: req.body.percent,

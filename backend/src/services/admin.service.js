@@ -11,6 +11,7 @@ const Otp = require("../models/Otp");
 const DailyBonusClaim = require("../models/DailyBonusClaim");
 const PlatformSettings = require("../models/PlatformSettings");
 const AppError = require("../utils/AppError");
+const { invalidateUserAuthCache } = require("../middlewares/auth.middleware");
 const { getPeriodRange } = require("../utils/dateRange");
 const { generateUid, generateInviteCode } = require("../utils/generators");
 
@@ -617,10 +618,12 @@ const updateUserByAdmin = async (
       balanceAfter: nextBalance,
     });
 
+    invalidateUserAuthCache(user._id);
     return user.toJSON();
   }
 
   await user.save();
+  invalidateUserAuthCache(user._id);
   return user.toJSON();
 };
 
@@ -650,6 +653,7 @@ const deleteUserByAdmin = async (targetUserId, actorAdmin) => {
     User.deleteOne({ _id: user._id }),
   ]);
 
+  invalidateUserAuthCache(user._id);
   return { deletedId: targetUserId, uid: user.uid };
 };
 

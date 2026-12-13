@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -149,13 +150,28 @@ function SignUpContent() {
           <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-white/15 blur-2xl pointer-events-none" />
 
           <div className="relative z-10 flex items-center justify-between mb-4">
-            <Link
-              href="/signin"
-              className="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm flex items-center justify-center text-white active:scale-95 transition-all"
-              aria-label="Go back"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </Link>
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/signin"
+                className="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-sm flex items-center justify-center text-white active:scale-95 transition-all"
+                aria-label="Go back"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </Link>
+              <div className="flex items-center gap-2">
+                <Image
+                  src="/logo.jpg"
+                  alt="YayaPay Logo"
+                  width={36}
+                  height={36}
+                  priority
+                  className="w-9 h-9 rounded-xl object-cover shadow-md ring-2 ring-white/30"
+                />
+                <span className="text-[16px] font-black tracking-tight">
+                  YayaPay
+                </span>
+              </div>
+            </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-orange-600 text-[11px] font-extrabold shadow-sm">
               <Gift className="w-3.5 h-3.5" />
               <span>₹60 Signup Bonus</span>

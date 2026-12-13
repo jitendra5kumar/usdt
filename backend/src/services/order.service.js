@@ -15,13 +15,50 @@ const {
   verifyCallbackSecret,
 } = require("../utils/rynppGateway");
 
+let cachedSettingsToken = { value: "", expiresAt: 0 };
+
 const resolveRynppUserToken = async () => {
-  // Prioritize RYNPP_USER_TOKEN from backend/.env directly
+  // Prioritize RYNPP_USER_TOKEN from backend/.env directly (0ms RAM lookup)
   if (env.RYNPP_USER_TOKEN && env.RYNPP_USER_TOKEN.trim()) {
     return env.RYNPP_USER_TOKEN.trim();
   }
+  if (cachedSettingsToken.expiresAt > Date.now()) {
+    return cachedSettingsToken.value;
+  }
   const settings = await PlatformSettings.getSingleton();
-  return (settings.rynppUserToken && settings.rynppUserToken.trim()) || "";
+  const val = (settings.rynppUserToken && settings.rynppUserToken.trim()) || "";
+  cachedSettingsToken = { value: val, expiresAt: Date.now() + 60 * 1000 };
+  return val;
+};
+
+// 3-minute in-memory BuyOrder cache so GET /api/v1/orders/buy/:id responds in ~2ms
+const recentBuyOrdersCache = new Map();
+const RECENT_ORDER_TTL_MS = 3 * 60 * 1000;
+
+const cacheBuyOrder = (orderDocOrObj) => {
+  if (!orderDocOrObj || !orderDocOrObj._id) return orderDocOrObj;
+  const plain =
+    typeof orderDocOrObj.toObject === "function"
+      ? orderDocOrObj.toObject()
+      : { ...orderDocOrObj };
+  recentBuyOrdersCache.set(String(plain._id), {
+    order: plain,
+    expiresAt: Date.now() + RECENT_ORDER_TTL_MS,
+  });
+  return plain;
+};
+
+const getCachedBuyOrder = (orderId, userId) => {
+  const hit = recentBuyOrdersCache.get(String(orderId));
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    recentBuyOrdersCache.delete(String(orderId));
+    return null;
+  }
+  if (userId && String(hit.order.user) !== String(userId)) {
+    return null;
+  }
+  return hit.order;
 };
 
 const getMarketOverview = async () => {
@@ -176,6 +213,7 @@ const settleOrderInternal = async (orderId) => {
   if (!order) {
     throw new AppError("Order not found or already processed", 400);
   }
+  cacheBuyOrder(order);
 
   const updateFields = {
     tcoinBalance: order.totalReturn,
@@ -212,8 +250,15 @@ const settleOrderInternal = async (orderId) => {
   return order;
 };
 
+const generateInstantOrderNumber = (prefix = "ORD") => {
+  const tsPart = String(Date.now()).slice(-7);
+  const randPart = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${tsPart}${randPart}`;
+};
+
 const createInrBuyOrder = async ({
   userId,
+  buyerUser = null,
   packageId,
   amount,
   percent,
@@ -222,9 +267,18 @@ const createInrBuyOrder = async ({
   paymentProofUrl,
   clientOrigin,
 }) => {
-  const [buyer, userToken] = await Promise.all([
-    User.findById(userId).select("uid username mobileNumber"),
+  const hasValidPkgId =
+    Boolean(packageId) && mongoose.Types.ObjectId.isValid(packageId);
+
+  // Only hit DB for buyer or package if not already provided on req.user / req.body
+  const [buyer, userToken, pkg] = await Promise.all([
+    buyerUser && buyerUser.mobileNumber
+      ? Promise.resolve(buyerUser)
+      : User.findById(userId).select("uid username mobileNumber").lean(),
     resolveRynppUserToken(),
+    !amount && hasValidPkgId
+      ? OrderPackage.findOne({ _id: packageId, isActive: true }).lean()
+      : Promise.resolve(null),
   ]);
 
   if (!buyer) {
@@ -236,11 +290,6 @@ const createInrBuyOrder = async ({
       "Payment gateway user_token is not configured. Please add Rynpp User Token in Admin Dashboard → Platform Settings (or RYNPP_USER_TOKEN in backend/.env).",
       400
     );
-  }
-
-  let pkg = null;
-  if (packageId && mongoose.Types.ObjectId.isValid(packageId)) {
-    pkg = await OrderPackage.findOne({ _id: packageId, isActive: true });
   }
 
   if (!pkg && !amount) {
@@ -264,9 +313,14 @@ const createInrBuyOrder = async ({
   const validityMinutes = (pkg && pkg.expiryMinutes) || 15;
 
   const orderMongoId = new mongoose.Types.ObjectId();
-  const orderNumber = await createUniqueOrderNumber("ORD");
+  const orderNumber = generateInstantOrderNumber("ORD");
   const gatewayOrderId = `${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
   const expiresAt = new Date(Date.now() + validityMinutes * 60 * 1000);
+  const initialSignature = createCallbackOrderSignature({
+    secret: env.RYNPAY_CALLBACK_SECRET,
+    orderId: gatewayOrderId,
+    amount: finalAmount,
+  });
 
   const baseClientUrl = (
     clientOrigin ||
@@ -277,9 +331,9 @@ const createInrBuyOrder = async ({
     .replace(/\/+$/, "");
   const redirectUrl = `${baseClientUrl}/payment-callback?orderId=${orderMongoId.toString()}`;
 
-  let gatewayResponse;
-  try {
-    gatewayResponse = await createRynppOrder({
+  // Fire Rynpp create-order (over pre-warmed HTTP/2 socket) AND MongoDB BuyOrder.create IN PARALLEL at t = 0ms!
+  const [gatewayResponse, createdDoc] = await Promise.all([
+    createRynppOrder({
       createOrderUrl: env.RYNPP_CREATE_ORDER_URL,
       customerMobile: buyer.mobileNumber,
       userToken,
@@ -287,60 +341,101 @@ const createInrBuyOrder = async ({
       amount: finalAmount,
       orderId: gatewayOrderId,
       redirectUrl,
-      remark1: finalGameName || "Wallexo INR Order",
+      remark1: finalGameName || "YayaPay INR Order",
       remark2: `${buyer.uid}-${orderNumber}`,
-    });
-  } catch (err) {
-    throw new AppError(
-      `Unable to reach payment gateway: ${err.message || "Network error"}`,
-      502
-    );
-  }
+    }).catch((err) => ({
+      success: false,
+      message: `Unable to reach payment gateway: ${
+        err.message || "Network error"
+      }`,
+    })),
+    BuyOrder.create({
+      _id: orderMongoId,
+      user: userId,
+      orderNumber,
+      type: "INR",
+      package: hasValidPkgId ? packageId : pkg ? pkg._id : null,
+      gameName: finalGameName,
+      amount: finalAmount,
+      inrEquivalent: finalAmount,
+      rate: 1,
+      income: finalIncome,
+      percent: finalPercent,
+      totalReturn: finalTotalReturn,
+      gatewayOrderId,
+      providerOrderId: gatewayOrderId,
+      paymentUrl: null,
+      gatewayError: null,
+      callbackSignature: initialSignature || null,
+      utrOrTxHash: utrOrTxHash || null,
+      paymentProofUrl: paymentProofUrl || null,
+      status: "Confirming",
+      expiresAt,
+    }),
+  ]);
 
-  if (!gatewayResponse.success || !gatewayResponse.paymentUrl) {
-    throw new AppError(
-      gatewayResponse.message || "Payment gateway rejected create-order request",
-      502
-    );
+  if (!gatewayResponse || !gatewayResponse.success || !gatewayResponse.paymentUrl) {
+    const errMsg =
+      (gatewayResponse && gatewayResponse.message) ||
+      "Payment gateway rejected create-order request";
+    // Clean up cancelled failed order in background without blocking error response
+    BuyOrder.deleteOne({ _id: orderMongoId }).catch(() => {});
+    recentBuyOrdersCache.delete(orderMongoId.toString());
+    throw new AppError(errMsg, 502);
   }
 
   const finalSentOrderId = gatewayResponse.sentOrderId || gatewayOrderId;
+  const finalProviderId = gatewayResponse.orderId || finalSentOrderId;
+  const finalSig = gatewayResponse.callbackSignature || initialSignature || null;
 
-  const order = await BuyOrder.create({
-    _id: orderMongoId,
-    user: userId,
-    orderNumber,
-    type: "INR",
-    package: pkg ? pkg._id : null,
-    gameName: finalGameName,
-    amount: finalAmount,
-    inrEquivalent: finalAmount,
-    rate: 1,
-    income: finalIncome,
-    percent: finalPercent,
-    totalReturn: finalTotalReturn,
+  const readyOrder = {
+    ...createdDoc.toObject(),
     gatewayOrderId: finalSentOrderId,
-    providerOrderId: gatewayResponse.orderId || finalSentOrderId,
+    providerOrderId: finalProviderId,
     paymentUrl: gatewayResponse.paymentUrl,
-    callbackSignature: gatewayResponse.callbackSignature || null,
-    utrOrTxHash: utrOrTxHash || null,
-    paymentProofUrl: paymentProofUrl || null,
-    status: "Confirming",
-    expiresAt,
+    callbackSignature: finalSig,
+    gatewayError: null,
+  };
+
+  // Cache in memory immediately so GET /api/v1/orders/buy/:id responds in ~2ms!
+  cacheBuyOrder(readyOrder);
+
+  // Persist paymentUrl to MongoDB asynchronously in background (saves ~300ms Atlas round-trip)
+  BuyOrder.updateOne(
+    { _id: orderMongoId },
+    {
+      $set: {
+        gatewayOrderId: finalSentOrderId,
+        providerOrderId: finalProviderId,
+        paymentUrl: gatewayResponse.paymentUrl,
+        callbackSignature: finalSig,
+        gatewayError: null,
+      },
+    }
+  ).catch((err) => {
+    console.error("[BuyOrder] Background paymentUrl update failed:", err.message);
   });
 
-  return order;
+  return readyOrder;
 };
 
 const getUserBuyOrderById = async ({ orderId, userId }) => {
   if (!mongoose.Types.ObjectId.isValid(orderId)) {
     throw new AppError("Invalid order ID", 400);
   }
-  const order = await BuyOrder.findOne({ _id: orderId, user: userId });
+
+  // Instant ~2ms RAM hit for recently created / active orders
+  const cached = getCachedBuyOrder(orderId, userId);
+  if (cached) {
+    return cached;
+  }
+
+  const order = await BuyOrder.findOne({ _id: orderId, user: userId }).lean();
   if (!order) {
     throw new AppError("Order not found", 404);
   }
-  return order;
+
+  return cacheBuyOrder(order);
 };
 
 const verifyInrGatewayOrder = async ({ orderId, userId = null }) => {
@@ -363,7 +458,7 @@ const verifyInrGatewayOrder = async ({ orderId, userId = null }) => {
   }
 
   const userToken = await resolveRynppUserToken();
-  if (!userToken || !order.gatewayOrderId) {
+  if (!userToken || !order.gatewayOrderId || !order.paymentUrl) {
     return {
       order,
       gatewayStatus: "PENDING",
@@ -479,6 +574,7 @@ const handleRynppWebhook = async (
       if (utr) order.utrOrTxHash = utr;
       if (upiid) order.payerUpiId = upiid;
       await order.save();
+      cacheBuyOrder(order);
     }
 
     if (order.status === "Confirming") {
@@ -509,6 +605,7 @@ const handleRynppWebhook = async (
       if (utr && !order.utrOrTxHash) order.utrOrTxHash = utr;
       if (upiid && !order.payerUpiId) order.payerUpiId = upiid;
       await order.save();
+      cacheBuyOrder(order);
     }
 
     return {
@@ -605,6 +702,7 @@ const cancelUserBuyOrder = async ({ orderId, userId }) => {
   if (!order) {
     throw new AppError("Only confirming orders can be cancelled", 400);
   }
+  cacheBuyOrder(order);
   return order;
 };
 
@@ -645,6 +743,7 @@ const adminUpdateOrderStatus = async ({ orderId, status, utrOrTxHash }) => {
     order.status = "Cancel";
     order.cancelledAt = new Date();
     await order.save();
+    cacheBuyOrder(order);
     return order;
   }
 

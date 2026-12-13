@@ -87,6 +87,8 @@ export interface BuyOrderRecord {
   depositAddress?: string | null;
   gatewayOrderId?: string | null;
   paymentUrl?: string | null;
+  gatewayError?: string | null;
+  payerUpiId?: string | null;
   utrOrTxHash?: string | null;
   status: "Confirming" | "Completed" | "Cancel";
   expiresAt?: string | null;
@@ -139,7 +141,7 @@ export const orderApi = apiSlice.injectEndpoints({
         const qs = searchParams.toString();
         return qs ? `/orders/buy?${qs}` : "/orders/buy";
       },
-      providesTags: ["BuyOrders"],
+      providesTags: [{ type: "BuyOrders", id: "LIST" }],
     }),
 
     buyInr: builder.mutation<
@@ -158,7 +160,7 @@ export const orderApi = apiSlice.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["BuyOrders", "Wallet", "Stats", "DailyBonus"],
+      invalidatesTags: [{ type: "BuyOrders", id: "LIST" }],
     }),
 
     buyUsdt: builder.mutation<
@@ -170,12 +172,14 @@ export const orderApi = apiSlice.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["BuyOrders", "Wallet", "Stats", "DailyBonus"],
+      invalidatesTags: [{ type: "BuyOrders", id: "LIST" }],
     }),
 
     getBuyOrderById: builder.query<ApiEnvelope<BuyOrderRecord>, string>({
       query: (orderId) => `/orders/buy/${orderId}`,
-      providesTags: ["BuyOrders"],
+      providesTags: (_res, _err, orderId) => [
+        { type: "BuyOrders", id: orderId },
+      ],
     }),
 
     verifyBuyOrderGateway: builder.mutation<
@@ -190,16 +194,21 @@ export const orderApi = apiSlice.injectEndpoints({
         url: `/orders/buy/${orderId}/verify-gateway`,
         method: "POST",
       }),
-      invalidatesTags: [
-        "BuyOrders",
-        "User",
-        "Wallet",
-        "Stats",
-        "Quota",
-        "NewbieBonus",
-        "DailyBonus",
-        "Team",
-      ],
+      invalidatesTags: (result, _err, orderId) =>
+        result?.data?.gatewayStatus === "COMPLETED" ||
+        (result?.data?.order && result.data.order.status !== "Confirming")
+          ? [
+              { type: "BuyOrders", id: "LIST" },
+              { type: "BuyOrders", id: orderId },
+              "User",
+              "Wallet",
+              "Stats",
+              "Quota",
+              "NewbieBonus",
+              "DailyBonus",
+              "Team",
+            ]
+          : [],
     }),
 
     cancelBuyOrder: builder.mutation<ApiEnvelope<BuyOrderRecord>, string>({
@@ -207,7 +216,10 @@ export const orderApi = apiSlice.injectEndpoints({
         url: `/orders/buy/${orderId}/cancel`,
         method: "PATCH",
       }),
-      invalidatesTags: ["BuyOrders"],
+      invalidatesTags: (_res, _err, orderId) => [
+        { type: "BuyOrders", id: "LIST" },
+        { type: "BuyOrders", id: orderId },
+      ],
     }),
 
     confirmBuyOrder: builder.mutation<
@@ -219,8 +231,9 @@ export const orderApi = apiSlice.injectEndpoints({
         method: "PATCH",
         body: utrOrTxHash ? { utrOrTxHash } : {},
       }),
-      invalidatesTags: [
-        "BuyOrders",
+      invalidatesTags: (_res, _err, { orderId }) => [
+        { type: "BuyOrders", id: "LIST" },
+        { type: "BuyOrders", id: orderId },
         "User",
         "Wallet",
         "Stats",

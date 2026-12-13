@@ -1,6 +1,7 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -26,6 +27,12 @@ function InrPaymentContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderId = searchParams.get("orderId") || "";
+  const shouldVerifyOnce = searchParams.get("verify") === "1";
+  const previewOrd = searchParams.get("ord") || "";
+  const previewAmt = Number(searchParams.get("amt") || 0);
+  const previewRet = Number(searchParams.get("ret") || 0);
+  const previewGame = searchParams.get("game") || "";
+  const verifiedFromRedirectRef = useRef(false);
 
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [toast, setToast] = useState<{
@@ -48,6 +55,8 @@ function InrPaymentContent() {
     refetch,
   } = useGetBuyOrderByIdQuery(orderId, {
     skip: !orderId,
+    refetchOnFocus: false,
+    refetchOnReconnect: false,
   });
 
   const [verifyGateway, { isLoading: isVerifying }] =
@@ -66,7 +75,6 @@ function InrPaymentContent() {
             res.message || "Payment verified & credited to your wallet!",
             "success"
           );
-          refetch();
         } else if (notifyPending) {
           showToast(
             res.message || "Payment is still confirming with gateway...",
@@ -82,10 +90,10 @@ function InrPaymentContent() {
         }
       }
     },
-    [orderId, refetch, showToast, verifyGateway]
+    [orderId, showToast, verifyGateway]
   );
 
-  // Listen for iframe callback postMessage from /payment-callback
+  // Listen for one-time iframe callback postMessage after payment redirect (/payment-callback)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (
@@ -101,17 +109,18 @@ function InrPaymentContent() {
     return () => window.removeEventListener("message", onMessage);
   }, [triggerVerify]);
 
-  // Poll order & gateway status every 4s while order is Confirming
+  // One-time verification ONLY when redirected back from /payment-callback (?verify=1)
   useEffect(() => {
-    if (!orderId || !order || order.status !== "Confirming") return;
-
-    const interval = setInterval(() => {
-      refetch();
-      triggerVerify(false);
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [order, orderId, refetch, triggerVerify]);
+    if (
+      !shouldVerifyOnce ||
+      !orderId ||
+      verifiedFromRedirectRef.current
+    ) {
+      return;
+    }
+    verifiedFromRedirectRef.current = true;
+    triggerVerify(true);
+  }, [orderId, shouldVerifyOnce, triggerVerify]);
 
   return (
     <div className="relative flex flex-col flex-1 w-full min-h-screen bg-[#f8fafc] text-slate-900 font-sans">
@@ -149,21 +158,30 @@ function InrPaymentContent() {
           >
             <ArrowLeft className="w-4.5 h-4.5" />
           </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h1 className="text-[15px] font-extrabold text-slate-900 truncate">
-                INR Checkout
-              </h1>
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          <div className="flex items-center gap-2 min-w-0">
+            <Image
+              src="/logo.jpg"
+              alt="YayaPay"
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-xl object-cover shadow-xs shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[15px] font-extrabold text-slate-900 truncate">
+                  YayaPay Checkout
+                </h1>
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              </div>
+              <p className="text-[10.5px] font-mono text-slate-400 truncate">
+                {order?.orderNumber || previewOrd || "Preparing order..."}
+              </p>
             </div>
-            <p className="text-[10.5px] font-mono text-slate-400 truncate">
-              {order?.orderNumber || "Loading order..."}
-            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {order?.status === "Confirming" && (
+          {order?.status === "Confirming" && order?.paymentUrl && (
             <button
               type="button"
               disabled={isVerifying}
@@ -192,24 +210,24 @@ function InrPaymentContent() {
         </div>
       </div>
 
-      {/* Order Summary Strip */}
-      {order && (
+      {/* Order Summary Strip (renders immediately at 0ms using preview query params while fetching) */}
+      {(order || previewAmt > 0) && (
         <div className="bg-white border-b border-slate-100 px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
-            {order.gameName && (
+            {(order?.gameName || previewGame) && (
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10.5px] font-extrabold ${getGameBadgeClasses(
-                  order.gameName
+                  order?.gameName || previewGame
                 )}`}
               >
                 <Gamepad2 className="w-3 h-3" />
-                <span>{order.gameName}</span>
+                <span>{order?.gameName || previewGame}</span>
               </span>
             )}
             <span className="font-bold text-slate-600">
               Pay{" "}
               <strong className="text-slate-900 font-black">
-                ₹{order.amount.toLocaleString("en-IN")}
+                ₹{(order?.amount ?? previewAmt).toLocaleString("en-IN")}
               </strong>
             </span>
           </div>
@@ -219,7 +237,7 @@ function InrPaymentContent() {
               You Get:{" "}
             </span>
             <span className="font-black text-emerald-600">
-              ₹{order.totalReturn.toLocaleString("en-IN")}
+              ₹{(order?.totalReturn ?? previewRet).toLocaleString("en-IN")}
             </span>
           </div>
         </div>
@@ -298,8 +316,9 @@ function InrPaymentContent() {
             <h2 className="text-lg font-black text-slate-900">
               Order Cancelled
             </h2>
-            <p className="text-xs text-slate-500">
-              This order is no longer active. Start a new order from the Buy page.
+            <p className="text-xs text-slate-500 max-w-xs">
+              {order.gatewayError ||
+                "This order is no longer active. Start a new order from the Buy page."}
             </p>
             <Link
               href="/buy"
@@ -309,20 +328,22 @@ function InrPaymentContent() {
             </Link>
           </div>
         ) : !order.paymentUrl ? (
-          <div className="flex-1 rounded-3xl bg-white border border-amber-200 p-8 flex flex-col items-center justify-center text-center gap-3">
-            <AlertCircle className="w-10 h-10 text-amber-500" />
-            <h2 className="text-base font-extrabold text-slate-900">
-              Payment Link Unavailable
+          <div className="flex-1 rounded-3xl bg-white border border-slate-100 p-10 flex flex-col items-center justify-center text-center gap-3">
+            <AlertCircle className="w-9 h-9 text-amber-500" />
+            <h2 className="text-sm font-extrabold text-slate-800">
+              Payment Link Still Preparing
             </h2>
-            <p className="text-xs text-slate-500">
-              No gateway payment URL was attached to this order.
+            <p className="text-xs text-slate-500 max-w-xs">
+              Tap below to load your UPI payment link once ready.
             </p>
-            <Link
-              href="/history?type=INR"
-              className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold"
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="mt-1 px-4 py-2.5 rounded-xl bg-orange-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
             >
-              View Order History
-            </Link>
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Load Payment Link</span>
+            </button>
           </div>
         ) : (
           <div className="relative flex-1 flex flex-col rounded-3xl bg-white border border-slate-200/80 shadow-[0_8px_28px_rgba(15,23,42,0.05)] overflow-hidden min-h-[76vh]">

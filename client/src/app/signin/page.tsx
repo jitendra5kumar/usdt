@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -117,9 +118,24 @@ export default function SignInPage() {
           <div className="absolute bottom-0 left-6 w-28 h-28 rounded-full bg-amber-300/20 blur-xl pointer-events-none" />
 
           <div className="relative z-10">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-white text-[11px] font-bold tracking-wider uppercase mb-4">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Secure Exchange Portal</span>
+            <div className="flex items-center gap-3 mb-4">
+              <Image
+                src="/logo.jpg"
+                alt="YayaPay Logo"
+                width={48}
+                height={48}
+                priority
+                className="w-12 h-12 rounded-2xl object-cover shadow-lg ring-2 ring-white/30"
+              />
+              <div>
+                <div className="text-[18px] font-black tracking-tight leading-none">
+                  YayaPay
+                </div>
+                <div className="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-white text-[10px] font-bold tracking-wider uppercase">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Secure Exchange Portal</span>
+                </div>
+              </div>
             </div>
             <h1 className="text-[30px] font-black tracking-tight leading-tight">
               Welcome Back!

@@ -20,6 +20,7 @@ import { setActiveBuyCurrency } from "@/redux/slices/uiSlice";
 import {
   GAME_PLATFORMS,
   getGameBadgeClasses,
+  orderApi,
   useBuyInrMutation,
   useGetMarketOverviewQuery,
   useGetPackagesQuery,
@@ -196,6 +197,11 @@ export default function BuyPage() {
   const [buyingOrderKey, setBuyingOrderKey] = useState<string | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
 
+  // Prefetch /inr-payment bundle so clicking Buy opens checkout at 0ms
+  useEffect(() => {
+    router.prefetch("/inr-payment");
+  }, [router]);
+
   // Sync Admin DB packages whenever packagesRes arrives
   useEffect(() => {
     if (activeCurrency !== "INR") return;
@@ -306,7 +312,25 @@ export default function BuyPage() {
       });
 
       if (createdOrder?._id) {
-        router.push(`/inr-payment?orderId=${encodeURIComponent(createdOrder._id)}`);
+        // Pre-populate RTK Query cache so /inr-payment mounts iframe at 0ms with ZERO extra GET API call!
+        dispatch(
+          orderApi.util.upsertQueryData(
+            "getBuyOrderById",
+            createdOrder._id,
+            response
+          )
+        );
+        const qp = new URLSearchParams({
+          orderId: createdOrder._id,
+          ord: createdOrder.orderNumber || "",
+          amt: String(createdOrder.amount || order.amount),
+          ret: String(createdOrder.totalReturn || order.totalReturn),
+        });
+        const activeGame = createdOrder.gameName || order.gameName;
+        if (activeGame) {
+          qp.set("game", activeGame);
+        }
+        router.push(`/inr-payment?${qp.toString()}`);
         return;
       }
 

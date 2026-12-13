@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, Suspense } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -158,12 +159,17 @@ function DashboardContent() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-white border-r border-slate-200/80 shrink-0 sticky top-0 h-screen">
         <div className="p-5 border-b border-slate-100 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#ff7a18] to-[#ea580c] text-white font-black text-base flex items-center justify-center shadow-sm">
-            ₮
-          </div>
+          <Image
+            src="/logo.jpg"
+            alt="YayaPay Logo"
+            width={40}
+            height={40}
+            priority
+            className="w-10 h-10 rounded-2xl object-cover shadow-sm shrink-0"
+          />
           <div>
             <h1 className="text-[15px] font-black tracking-tight text-slate-900 leading-none">
-              Wallexo Admin
+              YayaPay Admin
             </h1>
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-orange-600 mt-1">
               <Sparkles className="w-3 h-3" />
@@ -246,9 +252,18 @@ function DashboardContent() {
               className="relative z-10 w-64 bg-white h-full flex flex-col shadow-2xl"
             >
               <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                <span className="text-sm font-black text-slate-900">
-                  Wallexo Admin
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <Image
+                    src="/logo.jpg"
+                    alt="YayaPay Logo"
+                    width={32}
+                    height={32}
+                    className="w-8 h-8 rounded-xl object-cover shadow-xs"
+                  />
+                  <span className="text-sm font-black text-slate-900">
+                    YayaPay Admin
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}

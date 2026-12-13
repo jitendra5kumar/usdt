@@ -81,6 +81,11 @@ const buyOrderSchema = new mongoose.Schema(
       trim: true,
       default: null,
     },
+    gatewayError: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     callbackSignature: {
       type: String,
       trim: true,

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ShieldCheck,
@@ -102,9 +103,19 @@ export default function AdminAuthGate() {
         <div className="rounded-3xl bg-white border border-slate-200/80 shadow-[0_20px_50px_rgba(15,23,42,0.08)] overflow-hidden">
           <div className="bg-gradient-to-br from-[#ff7a18] via-[#f97316] to-[#c2410c] p-6 text-white relative overflow-hidden">
             <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-white/15 pointer-events-none" />
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-extrabold uppercase tracking-wider mb-3">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Admin Control Center</span>
+            <div className="flex items-center gap-3 mb-3">
+              <Image
+                src="/logo.jpg"
+                alt="YayaPay Logo"
+                width={44}
+                height={44}
+                priority
+                className="w-11 h-11 rounded-2xl object-cover shadow-md ring-2 ring-white/25"
+              />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-extrabold uppercase tracking-wider">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>YayaPay Admin Center</span>
+              </div>
             </div>
             <h1 className="text-2xl font-black tracking-tight">
               Dashboard Access
